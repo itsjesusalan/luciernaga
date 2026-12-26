@@ -14,7 +14,8 @@ export interface Scene {
   tailY: Float32Array;
   /** 1 for the few points that carry a halo. */
   star: Uint8Array;
-  links: [number, number][];
+  /** Pairs of points joined by a thread. */
+  links: Uint16Array;
   /** Opacity of each link; zero hides it. */
   linkAlpha: Float32Array;
   palette: Rgb[];
@@ -73,6 +74,7 @@ function cardPainter(canvas: HTMLCanvasElement, gl: WebGLRenderingContext, redra
   let view: WebGLUniformLocation | null, ratio: WebGLUniformLocation | null, dots: WebGLUniformLocation | null;
   let width = 1, height = 1, dpr = 1;
   let data = new Float32Array(0);
+  const tints = new Float32Array(64 * 3);
 
   const prepare = () => {
     const program = gl.createProgram()!;
@@ -106,33 +108,36 @@ function cardPainter(canvas: HTMLCanvasElement, gl: WebGLRenderingContext, redra
     },
     draw(s) {
       if (gl.isContextLost()) return;
-      const room = (s.links.length * 2 + s.count * 4) * STRIDE;
+      const room = (s.links.length + s.count * 4) * STRIDE;
       if (data.length < room) data = new Float32Array(room);
+      s.palette.forEach(([r, g, b], i) => tints.set([r / 255, g / 255, b / 255], i * 3));
+      const out = data;
       let at = 0;
-      const put = (x: number, y: number, size: number, soft: number, [r, g, b]: Rgb, a: number) => {
-        data[at] = x; data[at + 1] = y; data[at + 2] = size; data[at + 3] = soft;
-        data[at + 4] = r / 255; data[at + 5] = g / 255; data[at + 6] = b / 255; data[at + 7] = a;
+      const put = (x: number, y: number, size: number, soft: number, shade: number, a: number) => {
+        const t = shade * 3;
+        out[at] = x; out[at + 1] = y; out[at + 2] = size; out[at + 3] = soft;
+        out[at + 4] = tints[t]; out[at + 5] = tints[t + 1]; out[at + 6] = tints[t + 2]; out[at + 7] = a;
         at += STRIDE;
       };
       // Lines are one device pixel wide, so dense screens need a little more ink.
       const ink = dpr > 1.4 ? 1.35 : 1;
-      s.links.forEach(([a, b], i) => {
-        const alpha = s.linkAlpha[i] * ink;
-        if (alpha < 0.004) return;
-        put(s.x[a], s.y[a], 0, 0, s.palette[s.shade[a]], alpha);
-        put(s.x[b], s.y[b], 0, 0, s.palette[s.shade[b]], alpha);
-      });
+      for (let i = 0; i < s.links.length; i += 2) {
+        const alpha = s.linkAlpha[i >> 1] * ink;
+        if (alpha < 0.012) continue;
+        const a = s.links[i], b = s.links[i + 1];
+        put(s.x[a], s.y[a], 0, 0, s.shade[a], alpha);
+        put(s.x[b], s.y[b], 0, 0, s.shade[b], alpha);
+      }
       for (let i = 0; i < s.count; i++) {
-        if (Math.abs(s.tailX[i]) + Math.abs(s.tailY[i]) < SHORTEST) continue;
-        const color = s.palette[s.shade[i]];
-        put(s.x[i], s.y[i], 0, 0, color, s.alpha[i] * TRAIL * ink);
-        put(s.x[i] - s.tailX[i], s.y[i] - s.tailY[i], 0, 0, color, 0);
+        const tx = s.tailX[i], ty = s.tailY[i];
+        if (Math.abs(tx) + Math.abs(ty) < SHORTEST) continue;
+        put(s.x[i], s.y[i], 0, 0, s.shade[i], s.alpha[i] * TRAIL * ink);
+        put(s.x[i] - tx, s.y[i] - ty, 0, 0, s.shade[i], 0);
       }
       const lines = at / STRIDE;
       for (let i = 0; i < s.count; i++) {
-        const color = s.palette[s.shade[i]];
-        put(s.x[i], s.y[i], s.size[i], 0, color, s.alpha[i]);
-        if (s.star[i]) put(s.x[i], s.y[i], s.size[i] * 7, 1, color, s.alpha[i] * 0.4);
+        put(s.x[i], s.y[i], s.size[i], 0, s.shade[i], s.alpha[i]);
+        if (s.star[i]) put(s.x[i], s.y[i], s.size[i] * 7, 1, s.shade[i], s.alpha[i] * 0.4);
       }
       gl.viewport(0, 0, canvas.width, canvas.height);
       gl.clear(gl.COLOR_BUFFER_BIT);
@@ -166,10 +171,10 @@ function plainPainter(canvas: HTMLCanvasElement): Painter {
       const bins = <T,>(make: () => T) => Array.from({ length: colors.length * STEPS }, make);
       const bin = (shade: number, alpha: number) => shade * STEPS + Math.min(STEPS - 1, Math.floor(alpha * STEPS));
       const threads = bins<number[]>(() => []), trails = bins<number[]>(() => []), dots = bins<number[]>(() => []);
-      s.links.forEach(([a, b], i) => {
-        const alpha = s.linkAlpha[i];
+      for (let i = 0; i < s.links.length; i += 2) {
+        const alpha = s.linkAlpha[i >> 1], a = s.links[i], b = s.links[i + 1];
         if (alpha > 0.02) threads[bin(s.shade[a], alpha * 3)].push(s.x[a], s.y[a], s.x[b], s.y[b]);
-      });
+      }
       for (let i = 0; i < s.count; i++) {
         const group = bin(s.shade[i], s.alpha[i]);
         dots[group].push(i);

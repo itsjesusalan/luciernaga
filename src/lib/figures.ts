@@ -19,6 +19,8 @@ export interface Motion {
   flap: number;
   /** Continuous turn around the vertical axis. */
   spin: number;
+  /** Strength of a heartbeat, for the figures that have one. */
+  beat?: number;
 }
 
 export interface Figure {
@@ -626,9 +628,488 @@ const coral: Maker = (r) => {
   return { strands, pose: [between(r, -0.2, 0.4), between(r, -0.3, 0.3)], motion: still(0.16, 0.02) };
 };
 
+type Tube = {
+  /** Centers of the limb; the curve passes through all of them. */
+  path: Vec[];
+  /** Half width at each center, and how deep the limb is compared with its width. */
+  width: number[];
+  depth?: number;
+  lines?: number;
+  hoops?: number;
+  tone?: number;
+  /** A direction the limb never points to; keeps its skin from twisting. */
+  side?: Vec;
+};
+
+/** Surface of a limb along a smooth path of changing thickness: `u` runs its length, `seat` goes around. */
+function skinOf({ path, width, depth = 1, tone = 0, side = [0, 0, 1] }: Tube) {
+  const last = path.length - 1;
+  const blend = (get: (i: number) => number, u: number) => {
+    const t = max(0, min(0.9999, u)) * last, i = Math.floor(t), f = t - i;
+    const [a, b, c, d] = [get(max(0, i - 1)), get(i), get(min(last, i + 1)), get(min(last, i + 2))];
+    return b + 0.5 * f * (c - a + f * (2 * a - 5 * b + 4 * c - d + f * (3 * (b - c) + d - a)));
+  };
+  const center = (u: number): Vec => [0, 1, 2].map((k) => blend((i) => path[i][k], u)) as Vec;
+  const cross = (a: Vec, b: Vec): Vec => {
+    const v: Vec = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    const n = hypot(...v) || 1;
+    return [v[0] / n, v[1] / n, v[2] / n];
+  };
+  return (u: number, seat: number, light: number): Sample => {
+    const [p, a, b] = [center(u), center(max(0, u - 0.01)), center(min(1, u + 0.01))];
+    const along: Vec = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    const across = cross(along, side), up = cross(across, along);
+    const w = max(0.004, blend((i) => width[i], u));
+    const c = cos(seat) * w, d = sin(seat) * w * depth;
+    return [
+      p[0] + across[0] * c + up[0] * d, p[1] + across[1] * c + up[1] * d, p[2] + across[2] * c + up[2] * d,
+      tone + u * 0.3, light,
+    ];
+  };
+}
+
+/** Draws a limb with long threads plus hoops. */
+function tube(limb: Tube): Strand[] {
+  const { lines = 10, hoops = 12 } = limb;
+  const place = skinOf(limb);
+  return [
+    ...range(lines, (i): Strand => ({ fuzz: 0.003, at: (u) => place(u, (i / lines) * TAU, 0.6) })),
+    ...range(hoops, (i): Strand => ({ fuzz: 0.003, density: 0.8, at: (u) => place((i + 0.5) / hoops, u * TAU, 0.45) })),
+  ];
+}
+
+const ring = (x: number, y: number, z: number, rx: number, ry: number, tone: number, density = 2): Strand => ({
+  density, fuzz: 0.002, at: (u) => [x + cos(u * TAU) * rx, y + sin(u * TAU) * ry, z, tone, 0.95],
+});
+
+/** A hand that opens, rests, points, or makes a sign. */
+const hand: Maker = (r) => {
+  const curls = pick(r, [
+    [0.06, 0.04, 0.06, 0.1], [0.3, 0.36, 0.42, 0.5], [0.05, 0.05, 1.25, 1.3], [0.04, 1.25, 1.3, 1.3], [0.05, 1.25, 1.25, 0.08],
+  ]);
+  const flip = r() < 0.5 ? -1 : 1;
+  const spread = between(r, 0.1, 0.24);
+  const strands = tube({
+    path: [[0, -1.02, 0], [0, -0.72, 0], [-0.02, -0.42, 0], [-0.01, -0.08, 0.01], [0, 0.17, 0], [0, 0.25, 0]],
+    width: [0.19, 0.18, 0.29, 0.36, 0.37, 0.3], depth: 0.42, lines: 18, hoops: 16,
+  });
+  const lengths = [0.62, 0.7, 0.65, 0.5];
+  lengths.forEach((length, f) => {
+    let [x, y, z] = [-0.27 + f * 0.18, 0.17 - abs(f - 1.3) * 0.035, 0];
+    const path: Vec[] = [[x, y - 0.06, 0], [x, y, z]];
+    const lean = (f - 1.4) * spread;
+    let bend = curls[f] * 0.5;
+    for (const part of [0.42, 0.32, 0.22, 0.04]) {
+      const step = length * part;
+      x += sin(lean) * cos(bend) * step;
+      y += cos(lean) * cos(bend) * step;
+      z += sin(bend) * step;
+      path.push([x, y, z]);
+      bend += curls[f] * 1.1;
+    }
+    strands.push(...tube({
+      path, width: [0.075, 0.085, 0.078, 0.07, 0.05, 0.008], depth: 0.9, lines: 9, hoops: 13, tone: 0.3, side: [1, 0, 0],
+    }));
+  });
+  const tuck = curls[2] > 1 ? 0.75 : 0;
+  strands.push(...tube({
+    path: [[-0.2, -0.45, 0.03], [-0.36, -0.24, 0.07], [-0.52 + tuck * 0.18, -0.05, 0.1 + tuck * 0.12], [-0.64 + tuck * 0.5, 0.12, 0.11 + tuck * 0.22], [-0.7 + tuck * 0.62, 0.2, 0.11 + tuck * 0.24]],
+    width: [0.1, 0.11, 0.09, 0.07, 0.008], depth: 0.85, lines: 9, hoops: 13, tone: 0.3,
+  }));
+  // The lines of the palm.
+  for (const [a, b, c] of [[0.02, 0.1, 0.05], [-0.12, 0.06, -0.02], [-0.2, -0.3, 0.12]]) {
+    strands.push({ density: 1.5, at: (u) => [-0.27 + u * 0.52, a + (b - a) * u + c * sin(PI * u), 0.16, 0.75, 0.9] });
+  }
+  for (const strand of strands) {
+    const at = strand.at;
+    strand.at = (u) => { const p = at(u); p[0] *= flip; return p; };
+  }
+  return { strands, pose: [between(r, -0.35, -0.15), between(r, -0.3, 0.3)], motion: still(0, 0.012) };
+};
+
+/** An eye with a woven iris, lashes, and sometimes a raised brow. */
+const eye: Maker = (r, h) => {
+  const open = between(r, 0.42, 0.6);
+  const tilt = between(r, -0.05, 0.12);
+  const look = between(r, -0.18, 0.18);
+  const iris = between(r, 0.34, 0.4), pupil = iris * between(r, 0.32, 0.5);
+  const upper = (x: number) => open * pow(max(0, 1 - x * x), 0.72) + tilt * x;
+  const lower = (x: number) => -open * 0.72 * pow(max(0, 1 - x * x), 0.85) + tilt * x;
+  const bulge = (x: number, y: number) => 0.32 * sqrt(max(0, 1 - x * x * 0.9 - y * y * 0.6));
+  const strands: Strand[] = [];
+  const lid = (fold: number, light: number, top: boolean): Strand => ({
+    density: fold ? 1 : 2.6, fuzz: 0.003,
+    at(u) {
+      const x = u * 2 - 1, y = top ? upper(x) + fold * (1 - x * x * 0.8) : lower(x) - fold * (1 - x * x);
+      return [x * (1 + fold * 0.3), y, bulge(x, y) + 0.03, 0.1 + fold, light];
+    },
+  });
+  for (const f of [0, 0.02, 0.1, 0.16]) strands.push(lid(f, f < 0.05 ? 1 : 0.5, true));
+  for (const f of [0, 0.02, 0.09]) strands.push(lid(f, f < 0.05 ? 0.9 : 0.4, false));
+  // Everything inside the eye hides behind the lids.
+  const inside = (x: number, y: number, tone: number, light: number): Sample => {
+    const cut = min(upper(x), max(lower(x), y));
+    return [x, cut, bulge(x, cut), tone, light];
+  };
+  const fibers = 90 + round(h * 40);
+  for (let i = 0; i < fibers; i++) {
+    const a = (i / fibers) * TAU, own = r() * TAU, end = between(r, 0.86, 1);
+    strands.push({
+      density: 1.1, fuzz: 0.002,
+      at(u) {
+        const rad = pupil + (iris * end - pupil) * u, turn = a + 0.05 * sin(u * 7 + own);
+        return inside(look + cos(turn) * rad, sin(turn) * rad + 0.02, 0.45 + u * 0.35, 0.45 + 0.5 * sin(PI * u));
+      },
+    });
+  }
+  for (const [rad, density] of [[pupil, 3], [pupil * 1.06, 2], [iris * 0.98, 2.4], [iris * 1.03, 2.4]]) {
+    strands.push({ density, fuzz: 0.002, at: (u) => inside(look + cos(u * TAU) * rad, sin(u * TAU) * rad + 0.02, 0.85, 0.9) });
+  }
+  strands.push(ring(look + pupil * 0.55, pupil * 0.7, 0.36, 0.045, 0.055, 0.5, 5));
+  const lashes = 26;
+  for (let i = 0; i < lashes; i++) {
+    const x = -0.92 + (i / (lashes - 1)) * 1.86, long = 0.13 + 0.13 * (0.5 + 0.5 * x) + r() * 0.04;
+    strands.push({
+      density: 1.4, fuzz: 0.002,
+      at: (u) => [x + x * long * 0.9 * u, upper(x) + long * (u * 1.3 - u * u * 0.3), bulge(x, upper(x)) + 0.05 + u * 0.16, 0.12, 0.85 - u * 0.4],
+    });
+    if (i % 2) strands.push({
+      density: 1, fuzz: 0.002,
+      at: (u) => [x + x * 0.08 * u, lower(x) - 0.09 * u, bulge(x, lower(x)) + 0.03 + u * 0.05, 0.12, 0.6 - u * 0.3],
+    });
+  }
+  if (r() < 0.65) {
+    const arch = between(r, 0.12, 0.26);
+    for (let i = 0; i < 70; i++) {
+      const x = -0.95 + (i / 69) * 1.95, y = 0.82 + arch * (1 - (x - 0.25) ** 2) + (r() - 0.5) * 0.09 * (1.1 - x * 0.5);
+      strands.push({ density: 0.9, fuzz: 0.002, at: (u) => [x + 0.13 * u, y + 0.05 * u, 0.2, 0.05, 0.7] });
+    }
+  }
+  return { strands, pose: [between(r, -0.35, -0.2), between(r, -0.15, 0.15)], motion: still(0, 0.02) };
+};
+
+/** A nose in relief; once in a while it wears a mustache. */
+const nose: Maker = (r) => {
+  const bridge = between(r, 0.2, 0.42), tip = between(r, 0.28, 0.5), wings = between(r, 0.13, 0.22);
+  const hump = between(r, -0.06, 0.14), wide = between(r, 0.26, 0.36), lift = between(r, -0.06, 0.08);
+  const bump = (x: number, y: number, cx: number, cy: number, s: number, t = s) =>
+    exp(-(((x - cx) / s) ** 2) - ((y - cy) / t) ** 2);
+  const half = (y: number) => 0.1 + (wide + 0.13) / (1 + exp((y + 0.3) * 8)) + 0.12 * exp((y - 0.62) * 7);
+  const relief = (x: number, y: number) => {
+    const slope = 1 / (1 + exp((y - 0.75) * 5)), under = 1 / (1 + exp(-(y + 0.72 - lift) * 22));
+    const ridge = (bridge * (0.55 + 0.45 * slope) + hump * bump(0, y, 0, 0.3, 0.25)) * exp(-((x / (0.13 + 0.1 * slope)) ** 2));
+    return under * (ridge + tip * bump(x, y, 0, -0.5 + lift, 0.2, 0.26)
+      + wings * 1.5 * (bump(x, y, wide, -0.58, 0.13, 0.16) + bump(x, y, -wide, -0.58, 0.13, 0.16)));
+  };
+  const at = (x: number, y: number, light: number): Sample => {
+    const z = relief(x, y);
+    return [x, y, z * 1.5, 0.1 + z * 0.9, light + z * 0.5];
+  };
+  const strands: Strand[] = [
+    ...range(44, (i): Strand => {
+      const y = 0.6 - (i / 43) * 1.4;
+      return { fuzz: 0.002, at: (u) => at((u * 2 - 1) * half(y), y, 0.3) };
+    }),
+    ...range(15, (i): Strand => {
+      const s = (i / 14) * 2 - 1;
+      return { fuzz: 0.002, density: s === 0 || abs(s) === 1 ? 2 : 0.7, at: (u) => at(s * half(0.6 - u * 1.4), 0.6 - u * 1.4, 0.4) };
+    }),
+  ];
+  for (const side of [-1, 1]) {
+    for (const k of [1, 0.8, 0.55]) strands.push({
+      density: 3, fuzz: 0.002,
+      at: (u) => [side * (wide * 0.56 + cos(u * TAU) * 0.105 * k), -0.74 + lift + sin(u * TAU) * 0.05 * k, 0.3 + 0.1 * cos(u * TAU + side), 0.8, 0.95],
+    });
+    // The wing's crease, from the cheek around the nostril.
+    strands.push({
+      density: 3, fuzz: 0.002,
+      at: (u) => [side * (wide + 0.02 + 0.15 * sin(u * PI * 0.95)), -0.36 - u * 0.4, 0.16, 0.7, 0.85],
+    });
+  }
+  // Brows flow out of the bridge and lips close below: the face around it says "nose" at once.
+  for (const side of [-1, 1]) for (let i = 0; i < 9; i++) strands.push({
+    density: 1.3, fuzz: 0.003,
+    at: (u) => [side * (0.17 + u * 0.62), 0.55 + 0.022 * i + 0.24 * sin(u * PI * 0.72) - 0.1 * u, 0.12 - 0.22 * u * u, 0.05, 0.85 - i * 0.05],
+  });
+  const wears = r() < 0.35;
+  if (!wears) for (let i = 0; i < 9; i++) {
+    const k = i / 8;
+    strands.push({
+      density: i === 4 ? 3 : 1.4, fuzz: 0.002,
+      at(u) {
+        const x = u * 2 - 1, fade = 1 - x * x;
+        const top = 0.11 * pow(fade, 0.8) - 0.045 * exp(-((x / 0.13) ** 2)), low = -0.13 * pow(fade, 0.7);
+        return [x * 0.42, -1.1 + (k < 0.5 ? top * (1 - k * 2) : low * (k * 2 - 1)), 0.24 * fade + 0.05 * sin(k * TAU) * fade, 0.9, i === 4 ? 1 : 0.6];
+      },
+    });
+  }
+  if (wears) {
+    const curl = between(r, 0.1, 0.4);
+    for (const side of [-1, 1]) for (let i = 0; i < 26; i++) {
+      const k = i / 25;
+      strands.push({
+        density: 1.1, fuzz: 0.003,
+        at: (u) => [
+          side * (0.03 + u * (0.85 - 0.12 * k)), -0.93 - 0.17 * sin(PI * u) * k - 0.12 * u + curl * u ** 3 + (1 - u) * (0.07 - 0.1 * k),
+          0.34 * (1 - u * u) + 0.05 * sin(k * PI), 0.95, 0.75,
+        ],
+      });
+    }
+  }
+  return { strands, pose: [between(r, -0.3, -0.1), between(r, -0.12, 0.12)], motion: still(0, 0.012) };
+};
+
+/** Four old friends: long neck, tyrant, plates, and three horns. */
+const dinosaur: Maker = (r) => {
+  const strands: Strand[] = [];
+  const kind = pick(r, ['longneck', 'tyrant', 'plates', 'horns'] as const);
+  const flip = r() < 0.5 ? -1 : 1;
+  const add = (t: Tube) => strands.push(...tube(t));
+  const spike = (from: Vec, to: Vec, wide: number, tone = 0.8) =>
+    add({ path: [from, [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2, (from[2] + to[2]) / 2], to], width: [wide, wide * 0.55, 0.004], lines: 6, hoops: 5, tone });
+  const legs = (spots: [number, number][], ground: number, wide: number) => {
+    for (const [x, y] of spots) for (const z of [-0.17, 0.17]) {
+      const stride = (z > 0 ? 1 : -1) * (x > 0 ? 0.07 : -0.07);
+      add({
+        path: [[x, y, z], [x + stride * 0.4, (y + ground) / 2, z], [x + stride, ground + 0.05, z], [x + stride + 0.03, ground, z]],
+        width: [wide * 1.4, wide, wide * 0.8, wide], lines: 9, hoops: 8, tone: 0.35,
+      });
+    }
+  };
+  const gaze = (x: number, y: number, z: number) => {
+    for (const s of [-1, 1]) strands.push(ring(x, y, z * s, 0.026, 0.026, 0.7, 6));
+  };
+  const wag = between(r, -0.12, 0.25);
+  if (kind === 'longneck') {
+    const rise = between(r, -0.1, 0.18);
+    add({
+      path: [[-1.75, 0.02 + wag, 0.12], [-1.25, 0.06 + wag * 0.4, 0.05], [-0.75, 0.2, 0], [-0.3, 0.32, 0], [0.12, 0.32, 0], [0.48, 0.36, 0], [0.74, 0.66 + rise * 0.4, 0], [0.88, 1.02 + rise, 0], [1.02, 1.28 + rise, 0]],
+      width: [0.008, 0.045, 0.14, 0.29, 0.31, 0.2, 0.105, 0.075, 0.065], depth: 0.85, lines: 16, hoops: 46,
+    });
+    add({ path: [[0.96, 1.28 + rise, 0], [1.1, 1.31 + rise, 0], [1.25, 1.25 + rise, 0], [1.33, 1.21 + rise, 0]], width: [0.05, 0.088, 0.06, 0.012], lines: 10, hoops: 8, tone: 0.3 });
+    gaze(1.11, 1.34 + rise, 0.08);
+    legs([[-0.32, 0.12], [0.3, 0.14]], -0.52, 0.1);
+  } else if (kind === 'tyrant') {
+    const roar = between(r, 0.06, 0.2);
+    add({
+      path: [[-1.55, 0.3 + wag, 0.1], [-1.1, 0.24 + wag * 0.4, 0.04], [-0.65, 0.22, 0], [-0.25, 0.25, 0], [0.08, 0.36, 0], [0.3, 0.6, 0], [0.42, 0.86, 0]],
+      width: [0.008, 0.06, 0.14, 0.25, 0.25, 0.17, 0.15], depth: 0.8, lines: 16, hoops: 36,
+    });
+    add({ path: [[0.3, 0.92, 0], [0.52, 1.02, 0], [0.8, 0.98, 0], [1.02, 0.92, 0], [1.07, 0.89, 0]], width: [0.1, 0.16, 0.125, 0.09, 0.02], depth: 0.75, lines: 13, hoops: 14, tone: 0.3 });
+    add({ path: [[0.42, 0.82, 0], [0.62, 0.8 - roar * 0.4, 0], [0.85, 0.78 - roar, 0], [0.98, 0.79 - roar, 0]], width: [0.06, 0.07, 0.055, 0.012], depth: 1.1, lines: 9, hoops: 10, tone: 0.3 });
+    for (const z of [-0.07, 0.07]) {
+      strands.push({ density: 2, fuzz: 0.002, at: (u) => [0.62 + u * 0.4, 0.875 - 0.055 * abs(sin(u * PI * 7)), z, 0.6, 1] });
+      strands.push({ density: 2, fuzz: 0.002, at: (u) => [0.62 + u * 0.33, 0.85 - roar * (0.4 + u * 0.6) + 0.045 * abs(sin(u * PI * 6)), z, 0.6, 1] });
+    }
+    gaze(0.55, 1.09, 0.11);
+    for (const z of [-0.17, 0.17]) {
+      const s = z > 0 ? 0.16 : -0.1;
+      add({ path: [[-0.22, 0.2, z], [-0.05 + s, -0.08, z], [-0.24 + s, -0.36, z], [-0.17 + s, -0.55, z], [0.08 + s, -0.58, z]], width: [0.2, 0.14, 0.065, 0.055, 0.03], depth: 0.7, lines: 10, hoops: 15, tone: 0.35 });
+      add({ path: [[0.24, 0.42, z * 0.8], [0.36, 0.3, z], [0.47, 0.35, z], [0.52, 0.32, z]], width: [0.045, 0.034, 0.024, 0.006], lines: 6, hoops: 7, tone: 0.35 });
+    }
+  } else if (kind === 'plates') {
+    const back: Vec[] = [[-1.5, 0.18 + wag, 0], [-1.05, 0.08 + wag * 0.4, 0], [-0.6, 0.24, 0], [-0.2, 0.4, 0], [0.2, 0.34, 0], [0.55, 0.12, 0], [0.82, 0, 0]];
+    const wide = [0.012, 0.075, 0.2, 0.32, 0.3, 0.16, 0.09];
+    add({ path: back, width: wide, depth: 0.75, lines: 16, hoops: 36 });
+    add({ path: [[0.78, 0, 0], [0.92, 0.01, 0], [1.1, -0.05, 0], [1.16, -0.07, 0]], width: [0.075, 0.08, 0.05, 0.012], lines: 9, hoops: 8, tone: 0.3 });
+    gaze(0.95, 0.04, 0.07);
+    for (let i = 0; i < 11; i++) {
+      const t = 0.12 + (i / 10) * 0.8, k = t * 6, a = Math.floor(k), f = k - a, z = i % 2 ? 0.06 : -0.06;
+      const [p, q] = [back[a], back[min(6, a + 1)]];
+      const x = p[0] + (q[0] - p[0]) * f, y = p[1] + (q[1] - p[1]) * f + (wide[a] + (wide[min(6, a + 1)] - wide[a]) * f) * 0.95;
+      const tall = 0.1 + 0.27 * sin(PI * ((i + 0.6) / 11.2)), lean = (0.45 - t) * 0.35;
+      for (const s of [1, 0.72, 0.45, 0.2]) strands.push({
+        density: s === 1 ? 2.2 : 0.9, fuzz: 0.002,
+        at(u) {
+          const c = u * TAU, up = 0.5 - 0.5 * cos(c), side = sin(c) * (1 - up * 0.35);
+          return [x + side * tall * 0.42 * s + lean * up * tall, y - 0.02 + (up * s + (1 - s) * 0.35) * tall * 1.15, z, 0.65 + s * 0.2, s === 1 ? 0.95 : 0.55];
+        },
+      });
+    }
+    for (const [x, z] of [[-1.42, 1], [-1.42, -1], [-1.27, 1], [-1.27, -1]]) spike([x, 0.14 + wag * 0.85, 0], [x - 0.14, 0.38 + wag, z * 0.16], 0.028);
+    legs([[-0.38, 0.16], [0.36, 0.1]], -0.42, 0.09);
+  } else {
+    add({
+      path: [[-1.3, -0.05 + wag * 0.6, 0.06], [-0.95, 0.04, 0.02], [-0.55, 0.2, 0], [-0.1, 0.28, 0], [0.3, 0.24, 0], [0.55, 0.24, 0]],
+      width: [0.01, 0.08, 0.25, 0.34, 0.28, 0.17], depth: 0.8, lines: 16, hoops: 32,
+    });
+    add({ path: [[0.55, 0.26, 0], [0.78, 0.26, 0], [1.0, 0.14, 0], [1.16, 0.05, 0], [1.2, -0.03, 0]], width: [0.17, 0.18, 0.12, 0.07, 0.01], depth: 0.8, lines: 13, hoops: 14, tone: 0.3 });
+    // The frill: a scalloped fan behind the head.
+    for (const s of [1, 0.93, 0.78, 0.62, 0.46]) strands.push({
+      density: s > 0.9 ? 2 : 1, fuzz: 0.002,
+      at(u) {
+        const a = -0.35 + u * (PI + 0.7), rad = 0.47 * s * (1 + (s > 0.9 ? 0.05 * abs(sin(a * 6)) : 0));
+        return [0.6 - sin(a) * rad * 0.42, 0.34 + sin(a) * rad * 0.95, cos(a) * rad, 0.75, s > 0.9 ? 0.95 : 0.55];
+      },
+    });
+    for (let i = 0; i < 19; i++) {
+      const a = -0.35 + (i / 18) * (PI + 0.7);
+      strands.push({ density: 0.9, fuzz: 0.002, at: (u) => [0.6 - sin(a) * 0.47 * 0.42 * (0.3 + 0.7 * u), 0.34 + sin(a) * 0.45 * (0.3 + 0.7 * u), cos(a) * 0.47 * (0.3 + 0.7 * u), 0.7, 0.5] });
+    }
+    for (const z of [-0.1, 0.1]) spike([0.8, 0.4, z], [1.24, 0.74, z * 1.7], 0.05);
+    spike([1.06, 0.2, 0], [1.2, 0.36, 0], 0.035);
+    gaze(0.87, 0.31, 0.13);
+    legs([[-0.42, 0.08], [0.28, 0.06]], -0.42, 0.1);
+  }
+  for (const strand of strands) {
+    const at = strand.at;
+    strand.at = (u) => { const p = at(u); p[0] *= flip; return p; };
+  }
+  return { strands, pose: [between(r, -0.3, -0.1), between(r, -0.1, 0.1)], motion: still(0, 0.01) };
+};
+
+/** A duck afloat, with its ripples. */
+const duck: Maker = (r) => {
+  const strands: Strand[] = [];
+  const add = (t: Tube) => strands.push(...tube(t));
+  const flip = r() < 0.5 ? -1 : 1;
+  const proud = between(r, -0.05, 0.14), plump = between(r, 0.9, 1.12);
+  add({
+    path: [[-1.0, 0.36, 0], [-0.82, 0.18, 0], [-0.5, 0.02, 0], [-0.05, -0.04, 0], [0.35, 0.02, 0], [0.58, 0.14, 0], [0.66, 0.22, 0]],
+    width: [0.012, 0.12, 0.27 * plump, 0.36 * plump, 0.33 * plump, 0.2, 0.05], depth: 1, lines: 20, hoops: 26,
+  });
+  add({ path: [[0.36, 0.12, 0], [0.47, 0.36, 0], [0.5, 0.58 + proud, 0], [0.52, 0.7 + proud, 0]], width: [0.22, 0.15, 0.13, 0.15], lines: 14, hoops: 9, tone: 0.2 });
+  add({ path: [[0.31, 0.8 + proud, 0], [0.4, 0.85 + proud, 0], [0.55, 0.87 + proud, 0], [0.7, 0.83 + proud, 0], [0.78, 0.8 + proud, 0]], width: [0.02, 0.16, 0.205, 0.15, 0.05], depth: 0.92, lines: 16, hoops: 13, tone: 0.35 });
+  // A flat bill: thin from the side, wide from the front.
+  add({ path: [[0.7, 0.8 + proud, 0], [0.86, 0.77 + proud, 0], [1.0, 0.765 + proud, 0], [1.08, 0.78 + proud, 0]], width: [0.055, 0.035, 0.03, 0.006], depth: 2.9, lines: 12, hoops: 8, tone: 0.7 });
+  add({ path: [[0.7, 0.74 + proud, 0], [0.85, 0.715 + proud, 0], [0.98, 0.72 + proud, 0]], width: [0.035, 0.022, 0.005], depth: 3.2, lines: 8, hoops: 5, tone: 0.7 });
+  for (const z of [-1, 1]) {
+    for (const k of [0.03, 0.018, 0.007]) strands.push(ring(0.63, 0.92 + proud, 0.165 * z, k, k, 0.9, 6));
+    // Folded wing: overlapping feathers that end in a point.
+    for (let i = 0; i < 11; i++) {
+      const k = i / 10;
+      strands.push({
+        density: 1.7, fuzz: 0.002,
+        at(u) {
+          const x = 0.24 - u * (0.98 - k * 0.42), y = 0.17 - k * 0.27 + 0.1 * sin(PI * u) * (0.6 - k) + u * u * (0.13 + k * 0.1);
+          return [x, y, z * (0.345 * plump * sqrt(max(0.02, 1 - ((x + 0.02) / 0.95) ** 2)) + 0.03), 0.5 + k * 0.2, 0.85];
+        },
+      });
+    }
+  }
+  for (const [size, light] of [[1.0, 0.7], [1.2, 0.5], [1.42, 0.3]]) strands.push({
+    density: 1.3, fuzz: 0.006,
+    at: (u) => [-0.05 + cos(u * TAU) * size, -0.2 + 0.012 * sin(u * TAU * 9), sin(u * TAU) * size * 0.62, 0.95, light],
+  });
+  for (const strand of strands) {
+    const at = strand.at;
+    strand.at = (u) => { const p = at(u); p[0] *= flip; return p; };
+  }
+  return { strands, pose: [between(r, -0.15, 0.05), between(r, -0.08, 0.08)], motion: still(0, 0.014) };
+};
+
+/** Crossed sticks over a puck, or a net with a puck inside. */
+const hockey: Maker = (r) => {
+  const strands: Strand[] = [];
+  const puck = (x: number, y: number, z: number, size: number, tip: number) => {
+    const [c, s] = [cos(tip), sin(tip)];
+    const place = (a: number, rad: number, up: number, light: number): Sample => {
+      const px = cos(a) * rad * size, pz = sin(a) * rad * size, py = up * size;
+      return [x + px, y + py * c - pz * s, z + py * s + pz * c, 0.6 + rad * 0.2, light];
+    };
+    for (const up of [-0.2, -0.1, 0, 0.1, 0.2]) strands.push({ density: 2.2, fuzz: 0.002, at: (u) => place(u * TAU, 1, up, 0.9) });
+    for (const rad of [0.8, 0.6, 0.4, 0.2]) for (const up of [-0.2, 0.2]) strands.push({ density: 1.5, fuzz: 0.002, at: (u) => place(u * TAU, rad, up, 0.6) });
+    for (let i = 0; i < 36; i++) strands.push({ density: 1.5, fuzz: 0.002, at: (u) => place((i / 36) * TAU, 1, -0.2 + u * 0.4, 0.6) });
+  };
+  const stick = (side: number, z: number, lean: number) => {
+    const [tx, ty, hx, hy] = [-0.72 - lean, 1.05, 0.5, -0.72];
+    const put = (x: number, y: number, dz: number, tone: number, light: number): Sample => [side * x, y, z + dz, tone, light];
+    const [lx, ly] = [hx - tx, hy - ty], n = hypot(lx, ly), [nx, ny] = [-ly / n, lx / n];
+    const shaft = (u: number, seat: number, light: number): Sample => {
+      const a = (seat + 0.125) * TAU, w = 0.045;
+      return put(tx + lx * u + nx * cos(a) * w, ty + ly * u + ny * cos(a) * w, sin(a) * w * 0.8, 0.1 + u * 0.35, light);
+    };
+    for (let i = 0; i < 8; i++) strands.push({ density: 1.1, fuzz: 0.002, at: (u) => shaft(u, i / 8, 0.7) });
+    // Grip tape at the top, wound close together.
+    for (let i = 0; i < 34; i++) {
+      const u0 = i < 16 ? i * 0.012 : 0.22 + (i - 16) * 0.042;
+      strands.push({ density: i < 16 ? 1.6 : 0.8, fuzz: 0.002, at: (u) => shaft(u0, u, i < 16 ? 0.95 : 0.4) });
+    }
+    const blade = (u: number, v: number, light: number): Sample => {
+      const tall = 0.115 * (1 - 0.35 * u ** 6);
+      return put(hx - 0.02 + u * 0.5, hy - 0.02 - 0.05 * u + (v - 0.5) * 2 * tall, 0.1 * u * u, 0.55 + u * 0.2, light);
+    };
+    for (let i = 0; i < 7; i++) strands.push({ density: 1.5, fuzz: 0.002, at: (u) => blade(u, i / 6, i % 6 ? 0.5 : 1) });
+    for (let i = 0; i <= 18; i++) strands.push({ density: 1.5, fuzz: 0.002, at: (u) => blade(i / 18, u, i % 18 ? 0.65 : 1) });
+  };
+  if (r() < 0.65) {
+    const lean = between(r, -0.12, 0.12);
+    stick(1, 0.06, lean);
+    stick(-1, -0.06, lean);
+    puck(0, -0.92 + between(r, 0, 0.1), 0.15, between(r, 0.21, 0.27), between(r, 0.2, 0.7));
+  } else {
+    const [w, t, deep] = [0.95, 0.72, 0.62];
+    const bar = (path: Vec[]) => strands.push(...tube({ path, width: path.map(() => 0.032), lines: 7, hoops: 22, tone: 0.75, side: [0.3, 0.2, 1] }));
+    bar([[-w, -0.55, 0], [-w, 0.1, 0], [-w, t - 0.05, 0]]);
+    bar([[w, -0.55, 0], [w, 0.1, 0], [w, t - 0.05, 0]]);
+    bar([[-w, t - 0.03, 0], [0, t, 0], [w, t - 0.03, 0]]);
+    // The netting sags toward the back.
+    const net = (a: number, v: number, light: number): Sample => {
+      const x = (a * 2 - 1) * w, back = pow(1 - (a * 2 - 1) ** 6, 0.6);
+      const y = t - v * (t + 0.55), z = -deep * back * (0.35 + 0.65 * min(1, v * 1.5)) - 0.05 * sin(PI * v) * back;
+      return [x * (1 - 0.06 * back), y, z, 0.2 + v * 0.2, light];
+    };
+    for (let i = 0; i <= 26; i++) strands.push({ density: 0.9, fuzz: 0.002, at: (u) => net(i / 26 * 0.98 + 0.01, u, 0.5) });
+    for (let i = 0; i <= 15; i++) strands.push({ density: 0.9, fuzz: 0.002, at: (u) => net(0.01 + u * 0.98, i / 15, i === 15 ? 0.9 : 0.5) });
+    puck(between(r, -0.45, 0.45), between(r, -0.35, 0.2), 0.12, 0.17, between(r, 0.5, 1.3));
+  }
+  return { strands, pose: [between(r, -0.3, -0.05), between(r, -0.08, 0.08)], motion: still(0, 0.008) };
+};
+
+/** A human heart: ventricles, atria, great vessels, and coronary arteries. It beats. */
+const heart: Maker = (r, h) => {
+  const strands: Strand[] = [];
+  const add = (t: Tube) => strands.push(...tube(t));
+  const body: Tube = {
+    path: [[-0.06, 0.36, 0], [-0.05, 0.22, 0.02], [0, -0.04, 0.03], [0.09, -0.34, 0.05], [0.22, -0.64, 0.07], [0.34, -0.86, 0.08], [0.39, -0.93, 0.08]],
+    width: [0.2, 0.41, 0.52, 0.47, 0.31, 0.12, 0.01], depth: 0.82, lines: 26, hoops: 24, tone: 0,
+  };
+  add(body);
+  const skin = skinOf({ ...body, width: body.width.map((w) => w * 1.03 + 0.008) });
+  // Right atrium and the small left auricle.
+  add({ path: [[-0.4, 0.44, 0.02], [-0.47, 0.25, 0.05], [-0.49, 0, 0.05], [-0.38, -0.22, 0.02]], width: [0.08, 0.19, 0.2, 0.05], lines: 13, hoops: 11, tone: 0.3 });
+  add({ path: [[0.3, 0.36, 0.05], [0.43, 0.27, 0.12], [0.49, 0.12, 0.17], [0.46, 0.02, 0.19]], width: [0.07, 0.115, 0.09, 0.02], lines: 10, hoops: 9, tone: 0.3 });
+  // Aorta: up, over, and behind, with the three branches of the arch.
+  add({ path: [[-0.04, 0.22, 0.12], [-0.13, 0.55, 0.12], [-0.08, 0.88, 0.04], [0.12, 1.01, -0.06], [0.31, 0.86, -0.18], [0.35, 0.55, -0.27], [0.34, 0.2, -0.32]], width: [0.14, 0.15, 0.135, 0.13, 0.12, 0.11, 0.1], lines: 13, hoops: 30, tone: 0.5 });
+  for (const [x, y, z, lean] of [[-0.05, 1.03, 0.02, -0.12], [0.1, 1.1, -0.05, 0], [0.23, 1.03, -0.12, 0.1]]) {
+    add({ path: [[x, y, z], [x + lean * 0.5, y + 0.13, z], [x + lean, y + 0.27, z]], width: [0.055, 0.046, 0.044], lines: 8, hoops: 7, tone: 0.55 });
+  }
+  // Pulmonary trunk crosses in front and divides.
+  add({ path: [[0.09, 0.12, 0.36], [0.13, 0.4, 0.33], [0.23, 0.62, 0.2], [0.46, 0.7, 0.02], [0.76, 0.72, -0.08]], width: [0.15, 0.14, 0.13, 0.105, 0.09], lines: 12, hoops: 22, tone: 0.75 });
+  add({ path: [[0.1, 0.58, 0.02], [-0.2, 0.6, -0.1], [-0.5, 0.58, -0.14], [-0.78, 0.56, -0.12]], width: [0.1, 0.095, 0.085, 0.075], lines: 10, hoops: 15, tone: 0.75 });
+  // Venae cavae.
+  add({ path: [[-0.42, 1.08, -0.02], [-0.42, 0.75, -0.02], [-0.42, 0.4, 0]], width: [0.1, 0.105, 0.11], lines: 11, hoops: 15, tone: 0.35 });
+  add({ path: [[-0.38, -0.15, -0.12], [-0.38, -0.45, -0.17], [-0.37, -0.72, -0.18]], width: [0.11, 0.1, 0.1], lines: 11, hoops: 11, tone: 0.35 });
+  for (const y of [0.4, 0.22]) add({ path: [[0.45, y, -0.2], [0.65, y + 0.03, -0.24], [0.84, y + 0.05, -0.25]], width: [0.07, 0.06, 0.055], lines: 8, hoops: 7, tone: 0.65 });
+  // Coronary arteries wander over the surface and fork as they go down.
+  const vessel = (from: [number, number], to: [number, number], wave: number, light: number): ((u: number) => [number, number]) => {
+    const own = r() * TAU;
+    const way = (u: number): [number, number] => [
+      from[0] + (to[0] - from[0]) * u, from[1] + (to[1] - from[1]) * u + wave * sin(u * 9 + own) * u,
+    ];
+    for (const shift of [-0.012, 0, 0.012]) strands.push({ density: 3.2, fuzz: 0.002, at: (u) => { const [a, b] = way(u); const p = skin(a, b + shift * (1 - u * 0.7), light); p[3] = 0.9; return p; } });
+    return way;
+  };
+  const front = PI / 2;
+  const trunks = [
+    vessel([0.2, front + 0.5], [0.93, front + 0.25], 0.05, 1),
+    vessel([0.16, front - 0.35], [0.62, front - 1.75], 0.06, 0.95),
+    vessel([0.2, front + 0.65], [0.7, front + 1.75], 0.06, 0.9),
+  ];
+  const forks = 5 + round(h * 3);
+  trunks.forEach((way, k) => {
+    for (let i = 0; i < forks; i++) {
+      const [a, b] = way(0.18 + (i / forks) * 0.7), turn = (k === 0 ? (i % 2 ? 1 : -1) : k === 1 ? 1 : -1) * between(r, 0.4, 0.85);
+      vessel([a, b], [min(0.95, a + between(r, 0.14, 0.27)), b + turn], 0.05, 0.75);
+    }
+  });
+  return { strands, pose: [between(r, -0.35, -0.2), between(r, -0.12, 0.12)], motion: { ...still(0, 0.004), beat: 0.075 } };
+};
+
 export const FIGURES = {
   flower, medusa, attractor, knot, harmonic, shell, galaxy, rings, current, butterfly,
   sweep, pod, pendulum, coral,
+  hand, eye, nose, dinosaur, duck, hockey, heart,
 } satisfies Record<string, Maker>;
 
 export type Kind = keyof typeof FIGURES;

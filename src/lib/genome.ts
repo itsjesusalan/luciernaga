@@ -101,15 +101,20 @@ function court(r: Random, a: Strand[], b: Strand[]): Strand[] {
 const CROSSES = { graft, nest, stack, court };
 export type Cross = keyof typeof CROSSES;
 
-/** Families without ordered neighbors tangle when grafted, so they combine in other ways. */
-const LOOSE: Kind[] = ['coral', 'current', 'attractor', 'butterfly'];
+/** Families that must be recognized at a glance. */
+export const PORTRAITS: Kind[] = ['butterfly', 'medusa', 'hand', 'eye', 'nose', 'dinosaur', 'duck', 'hockey', 'heart'];
+
+/** Families that tangle or lose their face when grafted, so they combine in other ways. */
+const LOOSE: Kind[] = [...PORTRAITS.filter((kind) => kind !== 'medusa'), 'coral', 'current', 'attractor'];
 
 /** Ways in which two families can combine. */
-export function crossFor(r: Random, a: Kind, b: Kind): Cross {
+export function crossFor(r: Random, a: Kind, b: Kind, simple = false): Cross {
   const ways: Cross[] = [a, b].some((kind) => LOOSE.includes(kind))
     ? ['nest', 'stack', 'court']
     : ['graft', 'graft', 'nest', 'stack', 'court'];
-  return ways[Math.floor(r() * ways.length)];
+  // Tiny satellites turn into specks on a small screen.
+  const fit = simple ? ways.filter((way) => way !== 'court') : ways;
+  return fit[Math.floor(r() * fit.length)];
 }
 
 type Warp = (p: Vec) => Vec;
@@ -170,7 +175,9 @@ export function express(parents: Kind[], crosses: Cross[], r: Random, heat: numb
     motion = { ...motion, flap: motion.flap * 0.3 };
     if (i + 1 < others.length) strands = normalized({ strands, pose: first.pose, motion });
   });
-  const amount = r() < 0.25 ? 0 : r() < 0.7 ? 1 : 2;
+  // Portraits stay true to life; abstract families enjoy being bent.
+  const portrait = parents.some((kind) => PORTRAITS.includes(kind));
+  const amount = r() < (portrait ? 0.92 : 0.25) ? 0 : portrait || r() < 0.7 ? 1 : 2;
   const warps = Array.from({ length: amount }, () => WARPS[Math.floor(r() * WARPS.length)](r));
   if (warps.length) {
     strands = strands.map((s) => ({

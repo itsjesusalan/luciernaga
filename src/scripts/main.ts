@@ -10,7 +10,9 @@ const form = document.querySelector<HTMLFormElement>('#entry')!;
 const input = form.querySelector('input')!;
 const panel = document.querySelector<HTMLElement>('#panel')!;
 // The texture itself is the generator seed for shapes and colors.
-const cloud = createCloud(document.querySelector<HTMLCanvasElement>('#cloud')!, texture);
+const whisper = document.querySelector<HTMLElement>('#whisper')!;
+if (navigator.language.startsWith('es')) whisper.textContent = 'las luces se están encontrando…';
+const cloud = createCloud(document.querySelector<HTMLCanvasElement>('#cloud')!, texture, () => whisper.classList.add('gone'));
 
 let turn = 0;
 let wait = 0;
@@ -55,10 +57,7 @@ async function listen() {
       panel.innerHTML = composition(cards);
       panel.hidden = false;
     }, READING);
-    return;
   }
-
-  cloud.form(value);
 }
 
 /** Returns to the initial cloud so the visitor can start over. */
@@ -81,12 +80,12 @@ function goHome() {
   input.focus();
 }
 
+/** Forgets the input without touching the figure it produced. */
 function calm() {
   input.value = '';
   input.dataset.last = '0';
   strokes = 0;
   corrections = 0;
-  cloud.type('');
 }
 
 input.addEventListener('input', () => {
@@ -109,7 +108,6 @@ form.addEventListener('pointerdown', (event) => {
 
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
-  cloud.type(input.value, strokes, corrections);
   const attempt = listen();
   calm();
   await attempt;

@@ -1,17 +1,21 @@
 import { KINDS, type Kind, type Motion, type Random } from './figures';
-import { crossFor, express, type Cross } from './genome';
+import { PORTRAITS, crossFor, express, type Cross } from './genome';
 
 /** A point in space; tone is a 0..1 position on the color ramp, weight its luminance, flow its place along the strand. */
 export type Point = [x: number, y: number, z: number, tone: number, weight: number, flow: number];
 
+/** Most points any device draws; slower ones ask for fewer. */
 export const COUNT = 16000;
+/** Numbers stored per point, in the order of `Point`. */
+export const STRIDE = 6;
 const TAU = Math.PI * 2;
 
 export interface Field {
-  points: Point[];
+  /** Points packed as plain numbers, quick to read and free to hand between threads. */
+  points: Float32Array;
   motion: Motion;
   /** Sparse edges that draw each strand as a fine thread. */
-  links: [number, number][];
+  links: Uint16Array;
 }
 
 /** Recipe for a field: its lineage, the seed of its proportions and mutations, and how intricate it is. */
@@ -41,15 +45,20 @@ const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 /**
  * Chooses a lineage from the seed; families in `avoid` never lead it, so the change is visible.
  * With a `mother`, the new form is her child: she stays recognizable inside it.
+ * Small screens ask for `simple` lineages, which read well at a glance.
  */
-export function blueprintFrom(seed: string, heat = 0, avoid: readonly string[] = [], mother?: Kind): Blueprint {
+export function blueprintFrom(seed: string, heat = 0, avoid: readonly string[] = [], mother?: Kind, simple = false): Blueprint {
   const r = makeRandom(seed + '|lineage');
   const choose = (list: Kind[]) => list[Math.floor(r() * list.length)];
-  const first = choose(KINDS.filter((k) => !avoid.includes(k)));
+  // Recognizable figures lead more often than abstract ones, and stay alone more often too.
+  const free = KINDS.filter((k) => !avoid.includes(k));
+  const portraits = free.filter((k) => PORTRAITS.includes(k)), others = free.filter((k) => !PORTRAITS.includes(k));
+  const first = choose(r() < 0.65 && portraits.length || !others.length ? portraits : others);
+  const portrait = PORTRAITS.includes(first);
   const parents = [first];
-  if (r() < 0.88) parents.push(mother && mother !== first ? mother : choose(KINDS.filter((k) => k !== first)));
-  if (parents.length > 1 && r() < 0.2) parents.push(choose(KINDS.filter((k) => !parents.includes(k))));
-  const crosses = parents.slice(1).map((kind) => crossFor(r, first, kind));
+  if (r() < (portrait ? 0.4 : simple ? 0.55 : 0.88)) parents.push(mother && mother !== first ? mother : choose(KINDS.filter((k) => k !== first)));
+  if (!simple && !portrait && parents.length > 1 && r() < 0.2) parents.push(choose(KINDS.filter((k) => !parents.includes(k))));
+  const crosses = parents.slice(1).map((kind) => crossFor(r, first, kind, simple));
   return { parents, crosses, seed, heat: clamp01(heat) };
 }
 
@@ -73,8 +82,14 @@ function fit(points: Point[]) {
   }
 }
 
-/** Turns a recipe into 16 000 points laid along the figure's strands, wrapped in thin stardust. */
-export function fieldFromBlueprint({ parents, crosses, seed, heat }: Blueprint): Field {
+function pack(points: Point[]): Float32Array {
+  const flat = new Float32Array(points.length * STRIDE);
+  points.forEach((p, i) => flat.set(p, i * STRIDE));
+  return flat;
+}
+
+/** Turns a recipe into points laid along the figure's strands, wrapped in thin stardust. */
+export function fieldFromBlueprint({ parents, crosses, seed, heat }: Blueprint, amount = COUNT): Field {
   const r = makeRandom(seed + '|' + parents.join('+'));
   const { strands, pose, motion } = express(parents, crosses, r, heat);
   const hue = (r() - 0.5) * 0.5;
@@ -92,11 +107,13 @@ export function fieldFromBlueprint({ parents, crosses, seed, heat }: Blueprint):
     return length * density;
   });
   const total = shares.reduce((a, b) => a + b, 0);
-  const body = Math.floor(COUNT * 0.94);
+  const body = Math.floor(amount * 0.94);
   const points: Point[] = [];
   const softness: number[] = [];
-  const links: [number, number][] = [];
+  const links: number[] = [];
   let sum = 0;
+  // With fewer points, threads join closer neighbors: the lines are what makes a figure recognizable.
+  const reach = amount > 12000 ? 4 : amount > 9000 ? 3 : amount > 6000 ? 2 : 1;
   strands.forEach(({ at, fuzz = 0.005 }, index) => {
     const start = points.length;
     sum += shares[index];
@@ -107,7 +124,7 @@ export function fieldFromBlueprint({ parents, crosses, seed, heat }: Blueprint):
       const star = grain() > 0.991 ? 0.4 : 0;
       points.push([x, y, z, (((tone + hue) % 1) + 1) % 1, light + star, u]);
       softness.push(fuzz);
-      if (i % 4 === 0 && i + 4 < count) links.push([start + i, start + i + 4]);
+      if (i % reach === 0 && i + 1 < count) links.push(start + i, start + Math.min(i + reach, count - 1));
     }
   });
   fit(points);
@@ -126,7 +143,7 @@ export function fieldFromBlueprint({ parents, crosses, seed, heat }: Blueprint):
 
   // Half the dust clings to the figure; the rest floats around it and gives depth.
   const solid = points.length;
-  while (points.length < COUNT) {
+  while (points.length < amount) {
     const from = points[Math.floor(grain() * solid)];
     const loose = grain() < 0.5;
     const drift = loose ? 0 : 0.07;
@@ -139,16 +156,11 @@ export function fieldFromBlueprint({ parents, crosses, seed, heat }: Blueprint):
       from[3], 0.08 + grain() * 0.25, grain(),
     ]);
   }
-  return { points, motion, links };
-}
-
-/** Generates a field directly from a seed and level of intricacy. */
-export function fieldFrom(seed: string, heat = 0): Field {
-  return fieldFromBlueprint(blueprintFrom(seed, heat));
+  return { points: pack(points), motion, links: Uint16Array.from(links) };
 }
 
 /** Distributes points over letters. Sizes are in pixels; `scale` maps them to cloud units. */
-export function lettersFrom(text: string, width: number, height: number, scale: number, font: string): Point[] {
+export function lettersFrom(text: string, width: number, height: number, scale: number, font: string, amount = COUNT): Float32Array {
   const canvas = document.createElement('canvas');
   canvas.width = Math.ceil(width);
   canvas.height = Math.ceil(height);
@@ -176,12 +188,12 @@ export function lettersFrom(text: string, width: number, height: number, scale: 
   const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
   const ink: number[] = [];
   for (let i = 3; i < data.length; i += 4) if (data[i] > 128) ink.push((i - 3) / 4);
-  if (!ink.length) return fieldFrom(text).points;
-  return Array.from({ length: COUNT }, (): Point => {
+  if (!ink.length) return fieldFromBlueprint(blueprintFrom(text), amount).points;
+  return pack(Array.from({ length: amount }, (): Point => {
     const k = ink[Math.floor(Math.random() * ink.length)];
     const x = (k % canvas.width) + Math.random() - width / 2;
     const y = Math.floor(k / canvas.width) + Math.random() - height / 2;
     const v = Math.random();
     return [x / scale, -y / scale, 0, v < 0.08 ? 0.92 : v * 0.2, 0.6 + Math.random() * 0.4, 0.5];
-  });
+  }));
 }

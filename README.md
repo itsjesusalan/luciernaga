@@ -17,7 +17,7 @@
 
 *Luciérnaga* is Spanish for *firefly*. Fireflies talk in plain sight: anyone can watch the lights, but the message is for whoever knows how to read it.
 
-This is a public journal that works the same way. To every visitor it is a cloud of sixteen thousand points that keeps inventing new figures. Type the right phrase, though, and the points spell a title and open an entry.
+This is a public journal that works the same way. To every visitor it is a cloud of up to sixteen thousand points that keeps inventing new figures. Type the right phrase, though, and the points spell a title and open an entry.
 
 ## Catch one
 
@@ -37,16 +37,16 @@ Wait a moment and watch the points. Press <kbd>Esc</kbd> to go back, or reload t
 | **Click or tap** | A small burst |
 | **Drag** | Turns the figure |
 | **Twist** with two fingers | Rolls it |
-| **Type** anything | Every key reshapes it; a pause turns it into something new |
-| **Do nothing** | It keeps evolving on its own |
+| **Type** anything | Every key reshapes it, and new words bring new figures. Stop, and it stays |
+| **Do nothing** | It keeps evolving on its own until you type |
 
 <div align="center">
-<img src="docs/gallery.webp" width="880" alt="Six figures made of points: a butterfly, a braided ring around a galaxy, a sphere with small moons, a golden shell, a blue knot, and a violet flower.">
+<img src="docs/gallery.webp" width="880" alt="Six figures made of points: an anatomical heart, a duck on the water, a tyrannosaur, a butterfly, an eye, and a jellyfish.">
 </div>
 
 ## How a figure is born
 
-The figures are not a fixed list. Fourteen families, some recognizable and others written with random equations, are only the raw material.
+The figures are not a fixed list. Twenty-one families are only the raw material: some are recognizable, like a jellyfish, a hand, a duck, a tyrannosaur, or a beating anatomical heart, and others are written with random equations.
 
 ```mermaid
 flowchart LR
@@ -59,7 +59,7 @@ flowchart LR
     G -.-> A
 ```
 
-Each new figure is usually a child of the one before it, and it brings its own colors. A refresh never opens with a recently seen family.
+Each new figure is often a child of the one before it, and it always brings its own colors. A refresh never opens with a recently seen family.
 
 ## Run it
 
@@ -105,7 +105,9 @@ Entries are encrypted with AES-256, using a key derived from the phrase with 600
 | --- | --- |
 | [`figures.ts`](src/lib/figures.ts) | The families, each one a bundle of strands |
 | [`genome.ts`](src/lib/genome.ts) | Crosses families and mutates the result |
-| [`shapes.ts`](src/lib/shapes.ts) | Lays 16,000 points along the strands |
+| [`shapes.ts`](src/lib/shapes.ts) | Lays up to 16,000 points along the strands |
+| [`grower.ts`](src/lib/grower.ts) | Grows figures in a worker, so typing never stalls the animation |
+| [`pace.ts`](src/lib/pace.ts) | Measures each device and adjusts points and sharpness to keep it fluid |
 | [`palette.ts`](src/lib/palette.ts) | Invents the colors of each figure and its sky |
 | [`hand.ts`](src/lib/hand.ts) | Pointer, touch, and inertia |
 | [`cloud.ts`](src/lib/cloud.ts) | Moves everything, frame by frame |

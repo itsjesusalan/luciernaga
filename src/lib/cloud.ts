@@ -1,7 +1,8 @@
 import {
-  COUNT, blueprintFrom, reshape, fieldFromBlueprint, lettersFrom, makeRandom,
-  type Blueprint, type Field, type Point,
+  COUNT, STRIDE, blueprintFrom, reshape, lettersFrom, makeRandom, type Blueprint, type Field,
 } from './shapes';
+import { createGrower } from './grower';
+import { createPace } from './pace';
 import { watchHand } from './hand';
 import { painterFor, type Scene } from './paint';
 import { cssRgb, hexToRgb, mix, type Rgb } from './color';
@@ -11,6 +12,7 @@ const INK: Rgb = [237, 236, 232];
 const BACKGROUND: Rgb = [14, 18, 23];
 const PALETTE = 12;
 const MUTATE = 16_000; // ms at rest before the figure drifts into another
+const NONE = new Uint16Array(0);
 const RECENT = 6; // families that may not lead again yet
 
 export interface Cloud {
@@ -20,7 +22,7 @@ export interface Cloud {
   write(title: string): void;
   /** Changes the cloud presence from 0 to 1. */
   fade(value: number): void;
-  /** Live response while typing: colors, size, and intricacy follow the input. */
+  /** Live response while typing: figure, colors, size, and intricacy follow the input. */
   type(value: string, strokes?: number, corrections?: number): void;
   /** Restores the initial shape and theme colors, even mid-title. */
   reset(): void;
@@ -56,7 +58,7 @@ const memory = {
   },
 };
 
-export function createCloud(canvas: HTMLCanvasElement, source: unknown): Cloud {
+export function createCloud(canvas: HTMLCanvasElement, source: unknown, onGather?: () => void): Cloud {
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   // The texture plus a fresh session nonce: every visit breathes its own cloud.
   // Each visit opens with its own figure.
@@ -66,7 +68,7 @@ export function createCloud(canvas: HTMLCanvasElement, source: unknown): Cloud {
   let palette: Palette = { hue: memory.hue(), span: 0, chroma: 0, spark: null };
   /** A new lineage that no recent figure led. */
   const renew = (seed: string, level: number, mother?: Blueprint): Blueprint => {
-    const next = blueprintFrom(root + '|' + seed, level, recent, mother?.parents[0]);
+    const next = blueprintFrom(root + '|' + seed, level, recent, mother?.parents[0], Math.min(innerWidth, innerHeight) < 520);
     recent = [...recent, next.parents[0]].slice(-RECENT);
     palette = paletteFrom(makeRandom(root + '|' + seed + '|color'), palette.hue);
     memory.write(recent, palette.hue);
@@ -75,19 +77,22 @@ export function createCloud(canvas: HTMLCanvasElement, source: unknown): Cloud {
   let baseBlueprint = renew('', baseHeat);
   let basePalette = palette;
   let blueprint: Blueprint = baseBlueprint;
-  let field: Field = fieldFromBlueprint(baseBlueprint);
-  let target: Point[] = field.points;
+  let field: Field | null = null; // the first figure is still growing
   let title = '';
   let typed = '';
-  const current = field.points.map(([x, y, z]) => [x * 2, y * 2, z * 2]);
-  const speed = current.map(() => 0.035 + Math.random() * 0.06);
+  // Points start as loose dust around the screen and gather into the first figure.
+  const current = Float32Array.from({ length: COUNT * 3 }, () => (Math.random() + Math.random() - 1) * 2.4);
+  const dust = new Float32Array(COUNT * STRIDE);
+  for (let i = 0; i < COUNT; i++) dust.set([current[i * 3], current[i * 3 + 1], current[i * 3 + 2], i / COUNT, 0.4, 0.5], i * STRIDE);
+  let target: Float32Array = dust;
+  const speed = Float32Array.from({ length: COUNT }, () => 0.035 + Math.random() * 0.06);
   const scene: Scene = {
     count: COUNT,
     x: new Float32Array(COUNT), y: new Float32Array(COUNT),
     size: new Float32Array(COUNT), alpha: new Float32Array(COUNT),
     shade: new Uint8Array(COUNT), star: new Uint8Array(COUNT),
     tailX: new Float32Array(COUNT), tailY: new Float32Array(COUNT),
-    links: [], linkAlpha: new Float32Array(COUNT), palette: [], additive: true,
+    links: new Uint16Array(0), linkAlpha: new Float32Array(COUNT), palette: [], additive: true,
   };
   let placed = false; // false until there is a previous frame to draw trails from
   // Points touched by the hand drift on their own until the figure calls them back.
@@ -125,6 +130,25 @@ export function createCloud(canvas: HTMLCanvasElement, source: unknown): Cloud {
   };
   const hand = watchHand(queue);
   const painter = painterFor(canvas, queue);
+  const grow = createGrower((next) => {
+    field = next;
+    if (!title) target = next.points;
+    queue();
+  });
+  /** On a first visit the points float like fireflies until the device has been measured. */
+  let floating = false;
+  let blink = 0;
+  const gather = () => {
+    if (!floating) return;
+    floating = false;
+    onGather?.();
+    grow(blueprint, pace.points);
+  };
+  const pace = createPace(() => {
+    measure();
+    if (floating) target = dust.subarray(0, pace.points * STRIDE);
+    else grow(blueprint, pace.points);
+  }, gather);
   const paintSky = () => {
     const { glow, edge } = skyOf(palette, dark);
     document.documentElement.style.setProperty('--luz', cssRgb(glow));
@@ -173,39 +197,42 @@ export function createCloud(canvas: HTMLCanvasElement, source: unknown): Cloud {
   };
   const layout = () => {
     const font = getComputedStyle(document.documentElement).getPropertyValue('--serif');
-    target = lettersFrom(title, Math.min(width * 0.86, 1100), height * 0.6, scale, font);
+    target = lettersFrom(title, Math.min(width * 0.86, 1100), height * 0.6, scale, font, pace.points);
   };
   const measure = () => {
-    const d = Math.min(devicePixelRatio || 1, 2);
-    dpr = d;
+    dpr = pace.dpr;
     width = innerWidth;
     height = innerHeight;
-    scale = Math.min(width * 0.4, height * 0.39);
+    // Upright phones let the figure use almost the whole width.
+    scale = Math.min(width * (width < height ? 0.45 : 0.4), height * 0.39);
     painter.resize(width, height, dpr);
     placed = false;
     if (title) layout();
     queue();
   };
 
-  /** Left alone, the figure keeps evolving. */
+  /** Until someone types, the figure keeps evolving; one found by typing is theirs to keep. */
   const drift = () => {
     baseBlueprint = blueprint = renew('drift' + ++generation, baseHeat, blueprint);
-    field = fieldFromBlueprint(blueprint);
-    target = field.points;
+    grow(blueprint, pace.points);
     basePalette = palette;
     resetMood();
   };
 
   function frame(time: number) {
     queued = false;
+    const began = performance.now();
     const still = reducedMotion.matches;
-    const busy = still || title || typed || hand.held || targetPresence < 1;
-    if (busy || !restless) restless = time;
+    const busy = still || floating || title || typed || hand.held || targetPresence < 1;
+    // Someone turning a figure is looking at it, so it waits longer before moving on.
+    if (hand.held) restless = time + MUTATE * 2;
+    else if (busy || !restless) restless = Math.max(restless, time);
     else if (time - restless > MUTATE) {
       restless = time;
       drift();
     }
     const step = Math.min(3, (time - lastTime) / 16.7 || 1);
+    const gap = time - lastTime;
     lastTime = time;
     const ease = (v: number) => (still ? 1 : 1 - Math.pow(1 - v, step));
 
@@ -237,52 +264,57 @@ export function createCloud(canvas: HTMLCanvasElement, source: unknown): Cloud {
     const speedNow = Math.hypot(hand.vx, hand.vy) || 1;
     const lead = Math.min(1, speedNow / 14) / speedNow;
     const air = Math.pow(0.955, step);
-    const dot = (width > 700 ? 1.15 : 0.95) * dotScale * (1 + energy * 0.25);
+    const count = scene.count = target.length / STRIDE;
+    const dot = (COUNT / count) ** 0.12 * (width > 700 ? 1.15 : 0.95) * dotScale * (1 + energy * 0.25);
     const ripple = still ? 0 : energy * (0.5 + heat * 0.6) + scatter * 0.5;
     const wobble = still ? 0 : energy * (0.04 + heat * 0.05) + scatter * 0.05;
     const burst = still ? 0 : 1 + energy * (0.08 + heat * 0.16) + scatter * 0.25;
     const size = title ? 1 : spread;
     const isText = !!title;
     const clock = still ? 0 : time * 0.00035;
-    const { motion } = field;
+    const motion = field?.motion ?? { pulse: 0, flap: 0, spin: 0, beat: 0 };
     const turn = still || isText ? 0 : clock * motion.spin;
     const [ct, st] = [Math.cos(turn), Math.sin(turn)];
     const flap = still ? 0 : motion.flap * (0.6 + 0.8 * Math.sin(time * 0.0016));
 
     const strength = presence;
+    blink += ((floating ? 1 : 0) - blink) * ease(0.05);
     const memory = Math.pow(0.6, step);
-    for (let i = 0; i < COUNT; i++) {
-      const p = current[i], to = target[i], v = ease(Math.min(1, speed[i] + energy * 0.14)) * (1 - loose[i]) ** 3;
-      let dx = to[0] * size * burst, dy = to[1] * size * burst, dz = to[2] * size * burst;
+    const { x: atX, y: atY, tailX, tailY } = scene;
+    // Two quick thumps and a rest, about once a second.
+    const pulse = (time % 1050) / 1050;
+    const thump = still || isText || !motion.beat ? 0
+      : motion.beat * (Math.exp(-(((pulse - 0.12) / 0.055) ** 2)) + 0.6 * Math.exp(-(((pulse - 0.36) / 0.065) ** 2)));
+    const grownBy = size * burst * (1 + thump), trails = placed && !still, beat = time * 0.0013, round = Math.PI * 2;
+    const middleX = width / 2, middleY = height / 2;
+    for (let i = 0; i < count; i++) {
+      const c = i * 3, t = i * STRIDE;
+      let px = current[c], py = current[c + 1], pz = current[c + 2];
+      const flow = target[t + 5];
+      let dx = target[t] * grownBy, dy = target[t + 1] * grownBy, dz = target[t + 2] * grownBy;
       if (!isText) {
         if (flap) dz += Math.abs(dx) * flap;
-        const swell = still ? 1 : 1 + motion.pulse * Math.sin(time * 0.0013 - to[5] * Math.PI * 2);
+        let swell = still ? 1 : 1 + motion.pulse * Math.sin(beat - flow * round);
+        // Undulation travels along each strand instead of jittering point by point.
+        if (wobble > 0.001) swell *= 1 + wobble * 0.7 * Math.sin(time * 0.0012 - flow * round + phase);
+        if (ripple > 0.01) swell *= 1 + ripple * 0.07 * Math.sin(time * 0.0025 - flow * round * 2);
         const rx = dx * ct - dz * st;
         dz = (dx * st + dz * ct) * swell;
         dx = rx * swell;
         dy *= swell;
-        // Undulation travels along each strand instead of jittering point by point.
-        if (wobble) {
-          const wave = Math.sin(time * 0.0012 - to[5] * Math.PI * 2 + phase);
-          const breathe = 1 + wobble * wave * 0.7;
-          dx *= breathe;
-          dy *= breathe;
-          dz *= breathe;
-        }
-        if (ripple) {
-          const wave = Math.sin(time * 0.0025 - to[5] * Math.PI * 4) * ripple * 0.07;
-          dx *= 1 + wave;
-          dy *= 1 + wave;
-          dz *= 1 + wave;
-        }
       }
-      p[0] += (dx - p[0]) * v;
-      p[1] += (dy - p[1]) * v;
-      p[2] += (dz - p[2]) * v;
+      // Close to 1 - (1 - pull) ^ step, without a power for every point.
+      const pull = Math.min(1, speed[i] + energy * 0.14);
+      const free = 1 - loose[i];
+      const v = still ? 1 : Math.min(1, pull * step * (1 - pull * (step - 1) * 0.5)) * free * free * free;
+      px += (dx - px) * v;
+      py += (dy - py) * v;
+      pz += (dz - pz) * v;
       if (gust > 0.02) {
-        const away = scene.x[i] - hand.x, down = scene.y[i] - hand.y;
-        const gap = Math.hypot(away, down);
-        if (gap < reach) {
+        const away = atX[i] - hand.x, down = atY[i] - hand.y;
+        const apart = away * away + down * down;
+        if (apart < reach * reach) {
+          const gap = Math.sqrt(apart);
           // Uneven kicks: some points barely stir and others fly far.
           const luck = Math.random();
           const kick = (1 - gap / reach) * gust * 0.011 * (0.25 + luck * luck * 2.2);
@@ -298,49 +330,66 @@ export function createCloud(canvas: HTMLCanvasElement, source: unknown): Cloud {
         }
       }
       if (loose[i] > 0.004) {
-        p[0] += drifting[i * 3] * step;
-        p[1] += drifting[i * 3 + 1] * step;
-        p[2] += drifting[i * 3 + 2] * step;
-        for (let k = i * 3; k < i * 3 + 3; k++) drifting[k] *= air;
+        px += drifting[c] * step;
+        py += drifting[c + 1] * step;
+        pz += drifting[c + 2] * step;
+        drifting[c] *= air;
+        drifting[c + 1] *= air;
+        drifting[c + 2] *= air;
         // Each point returns in its own time, so the form gathers grain by grain.
         loose[i] *= 1 - (0.006 + speed[i] * 0.16) * step;
       } else if (loose[i]) {
         loose[i] = 0;
-        drifting.fill(0, i * 3, i * 3 + 3);
+        drifting[c] = drifting[c + 1] = drifting[c + 2] = 0;
       }
-      const x0 = p[0] * cy + p[2] * sy;
-      const depth = p[2] * cy - p[0] * sy;
-      const y0 = p[1] * cp - depth * sp;
-      const x = x0 * cr + y0 * sr, y = y0 * cr - x0 * sr;
-      const z = depth * cp + p[1] * sp;
+      current[c] = px;
+      current[c + 1] = py;
+      current[c + 2] = pz;
+      const x0 = px * cy + pz * sy;
+      const depth = pz * cy - px * sy;
+      const y0 = py * cp - depth * sp;
+      const z = depth * cp + py * sp;
       const lens = 4.2 / Math.max(1, 4.2 - z);
-      const near = isText ? 1 : Math.max(0, Math.min(1, (z + 1.15) * 0.52));
-      const sx = width / 2 + x * scale * lens, sy2 = height / 2 - y * scale * lens;
+      const sx = middleX + (x0 * cr + y0 * sr) * scale * lens;
+      const sy2 = middleY - (y0 * cr - x0 * sr) * scale * lens;
       // Trails follow the average speed of the last moments, so they last the same at any frame rate.
-      const [dx2, dy2] = placed && !still ? [(sx - scene.x[i]) / step, (sy2 - scene.y[i]) / step] : [0, 0];
-      const stretch = Math.min(1, 14 / (Math.hypot(dx2, dy2) || 1)) * 3.2;
-      scene.tailX[i] = scene.tailX[i] * memory + dx2 * stretch * (1 - memory);
-      scene.tailY[i] = scene.tailY[i] * memory + dy2 * stretch * (1 - memory);
-      scene.x[i] = sx;
-      scene.y[i] = sy2;
-      scene.size[i] = Math.max(0.7, dot * grains[i] * (0.55 + to[4] * 0.45) * Math.min(lens, 1.7) * 1.35);
-      scene.alpha[i] = strength * (0.28 + 0.72 * near ** 0.8);
-      scene.shade[i] = Math.max(0, Math.min(PALETTE - 1, Math.floor(to[3] * PALETTE)));
-      scene.star[i] = !isText && to[4] > 1 && near > 0.4 ? 1 : 0;
+      if (trails) {
+        const mx = (sx - atX[i]) / step, my = (sy2 - atY[i]) / step;
+        const fast = Math.sqrt(mx * mx + my * my);
+        const stretch = (fast > 14 ? 14 / fast : 1) * 3.2 * (1 - memory);
+        tailX[i] = tailX[i] * memory + mx * stretch;
+        tailY[i] = tailY[i] * memory + my * stretch;
+      } else tailX[i] = tailY[i] = 0;
+      atX[i] = sx;
+      atY[i] = sy2;
+      const near = isText ? 1 : Math.max(0, Math.min(1, (z + 1.15) * 0.52));
+      const weight = target[t + 4];
+      scene.size[i] = Math.max(0.7, dot * grains[i] * (0.55 + weight * 0.45) * Math.min(lens, 1.7) * 1.35);
+      scene.alpha[i] = strength * (0.3 + 0.7 * near);
+      // Each firefly keeps its own slow rhythm.
+      if (blink > 0.01) scene.alpha[i] *= 1 - blink * (0.55 + 0.45 * Math.sin(time * 0.0011 * (0.6 + speed[i] * 14) + i * 2.4));
+      scene.shade[i] = Math.max(0, Math.min(PALETTE - 1, Math.floor(target[t + 3] * PALETTE)));
+      scene.star[i] = !isText && weight > 1 && near > 0.4 ? 1 : 0;
     }
     placed = true;
-    scene.links = isText ? [] : field.links;
-    const thread = presence * (0.42 + energy * 0.08 + heat * 0.05);
-    scene.links.forEach(([a, b], i) => {
+    // While a new amount of points grows, threads of the previous figure may point outside it.
+    const links = scene.links = isText || !field || field.points !== target ? NONE : field.links;
+    // Threads carry the figure when points are few: they grow stronger and may reach farther.
+    const sparse = Math.sqrt(COUNT / count);
+    const thread = presence * Math.min(0.95, (0.42 + energy * 0.08 + heat * 0.05) * sparse);
+    const longest = scale * 0.22 * sparse;
+    for (let i = 0; i < links.length; i += 2) {
       // Threads thin out as their ends scatter or stretch, instead of snapping.
-      const far = Math.hypot(scene.x[a] - scene.x[b], scene.y[a] - scene.y[b]) / (scale * 0.22);
-      const calm = Math.max(0, 1 - (loose[a] + loose[b]) * 1.4) * Math.max(0, 1 - far);
-      scene.linkAlpha[i] = thread * calm * calm;
-    });
+      const a = links[i], b = links[i + 1];
+      const lx = atX[a] - atX[b], ly = atY[a] - atY[b];
+      const calm = Math.max(0, 1 - (loose[a] + loose[b]) * 1.4) * Math.max(0, 1 - Math.sqrt(lx * lx + ly * ly) / longest);
+      scene.linkAlpha[i >> 1] = thread * calm * calm;
+    }
     scene.palette = paletteNow;
     // Behind the revealed text the glow turns off to keep it readable.
     scene.additive = dark && !isText && targetPresence > 0.5;
     painter.draw(scene);
+    if (!still) pace.report(gap, performance.now() - began);
     if (!still && !document.hidden) queue();
   }
 
@@ -352,14 +401,20 @@ export function createCloud(canvas: HTMLCanvasElement, source: unknown): Cloud {
   matchMedia('(prefers-color-scheme: light)').addEventListener('change', readColors);
   readColors();
   measure();
+  floating = pace.tuning && !reducedMotion.matches;
+  if (floating) {
+    target = dust.subarray(0, pace.points * STRIDE);
+    setTimeout(gather, 5000); // never keeps anyone waiting longer than this
+  } else {
+    onGather?.();
+    grow(blueprint, pace.points);
+  }
 
   return {
     form(next) {
       title = '';
-      // A pause settles the input into a different lineage.
       blueprint = renew(next, targetHeat, blueprint);
-      field = fieldFromBlueprint(blueprint);
-      target = field.points;
+      grow(blueprint, pace.points);
       if (typed) applyMood(typed, targetHeat);
       else resetMood();
       queue();
@@ -386,25 +441,29 @@ export function createCloud(canvas: HTMLCanvasElement, source: unknown): Cloud {
       palette = basePalette;
       resetMood();
       blueprint = baseBlueprint;
-      field = fieldFromBlueprint(baseBlueprint);
-      target = field.points;
+      grow(baseBlueprint, pace.points);
       queue();
     },
     type(value, strokes = 0, corrections = 0) {
       if (title) return; // don't disturb the title while it is being spelled
-      typed = value;
-      if (corrections > lastCorrections) scatter = Math.min(0.7, scatter + 0.3 + targetHeat * 0.25);
+      const erasing = corrections > lastCorrections;
+      if (erasing) scatter = Math.min(0.7, scatter + 0.3 + targetHeat * 0.25);
       lastCorrections = corrections;
-      targetHeat = value ? Math.max(baseHeat, levelOf(value, strokes, corrections)) : baseHeat;
-      // Each keystroke reshapes the current figure; longer or messier input makes it denser.
-      blueprint = value
-        ? reshape(blueprint, root + '|' + value, targetHeat)
-        : baseBlueprint;
-      field = fieldFromBlueprint(blueprint);
-      target = field.points;
-      if (!value) palette = basePalette;
-      if (value) applyMood(value, targetHeat);
-      else resetMood();
+      // Without new text the figure stays exactly as it was left.
+      if (!value) return;
+      if (floating) {
+        floating = false;
+        onGather?.();
+      }
+      typed = value;
+      targetHeat = Math.max(baseHeat, levelOf(value, strokes, corrections));
+      // Keys reshape the figure; a new word, or a few more keys, bring another one. Only typing changes it.
+      const another = !erasing && (strokes % 6 === 1 || /\s\S$/.test(value));
+      blueprint = another
+        ? renew(value, targetHeat, blueprint)
+        : reshape(blueprint, root + '|' + value, targetHeat);
+      grow(blueprint, pace.points);
+      applyMood(value, targetHeat);
       queue();
     },
   };
