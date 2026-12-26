@@ -1,0 +1,29 @@
+/* Registered as colors so the sky can fade between them. */
+@property --luz { syntax: '<color>'; inherits: true; initial-value: #232a33; }
+@property --cielo { syntax: '<color>'; inherits: true; initial-value: #0e1217; }
+
+:root {
+  color-scheme: dark;
+  --fondo: #0e1217;
+  --tinta: #edece8;
+  --linea: #25282c;
+  --punto: #edece8;
+  --acento: #e8b64c;
+  --segundo: #7ea6e0;
+  --serif: 'Newsreader Variable', Georgia, serif;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --fondo: #f3f1ea;
+    --tinta: #14171a;
+    --linea: #d3d1c9;
+    --luz: #fbfaf5;
+    --cielo: #e9e6dc;
+    --punto: #14171a;
+    --acento: #8f5c00;
+    --segundo: #2f62ab;
+  }
+}
+body { margin: 0; min-height: 100svh; background: var(--fondo); color: var(--tinta); }
+[hidden] { display: none !important; }

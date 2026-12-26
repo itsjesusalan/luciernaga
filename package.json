@@ -1,0 +1,31 @@
+{
+  "name": "luciernaga",
+  "type": "module",
+  "version": "1.0.0",
+  "private": true,
+  "engines": {
+    "node": ">=22.23.4"
+  },
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro check && astro build",
+    "preview": "astro preview",
+    "weave": "tsx scripts/weave.ts",
+    "check": "tsx scripts/weave.ts --check",
+    "dev:private": "astro dev --config astro.private.mjs",
+    "build:private": "astro build --config astro.private.mjs",
+    "weave:demo": "tsx scripts/weave.ts --demo"
+  },
+  "dependencies": {
+    "@fontsource-variable/newsreader": "^5.3.1",
+    "@noble/ciphers": "^2.5.0",
+    "@noble/hashes": "^2.5.1",
+    "astro": "^7.5.3"
+  },
+  "devDependencies": {
+    "@astrojs/check": "^0.9.12",
+    "@types/node": "^22.20.8",
+    "tsx": "^4.23.16",
+    "typescript": "^6.0.3"
+  }
+}

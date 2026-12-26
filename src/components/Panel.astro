@@ -1,0 +1,13 @@
+<main id="panel" hidden></main>
+
+<style is:global>
+  #panel {
+    position: relative; max-width: 38rem; margin: 0 auto; padding: 18vh 1.25rem 8rem;
+    font: 1.2rem/1.65 var(--serif); overflow-wrap: anywhere; animation: aparecer 1.6s both;
+  }
+  #panel :is(h1, h2, h3) { font-weight: 400; line-height: 1.1; letter-spacing: -0.02em; }
+  #panel h1 { font-size: clamp(2.5rem, 7vw, 4rem); }
+  #panel blockquote { margin-left: 0; padding-left: 1rem; border-left: 2px solid var(--acento); }
+  #panel hr { border: 0; border-top: 1px solid var(--linea); margin: 4rem 0; }
+  @keyframes aparecer { from { opacity: 0; } }
+</style>
