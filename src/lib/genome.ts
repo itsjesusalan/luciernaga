@@ -101,11 +101,14 @@ function court(r: Random, a: Strand[], b: Strand[]): Strand[] {
 const CROSSES = { graft, nest, stack, court };
 export type Cross = keyof typeof CROSSES;
 
-/** Families that must be recognized at a glance. */
-export const PORTRAITS: Kind[] = ['butterfly', 'medusa', 'hand', 'eye', 'nose', 'dinosaur', 'duck', 'hockey', 'heart'];
+/** Families worth recognizing at a glance: they lead more often and are seldom bent. */
+export const PORTRAITS: Kind[] = [
+  'butterfly', 'medusa', 'hand', 'eye', 'nose', 'dinosaur', 'duck', 'hockey', 'heart',
+  'galaxy', 'coral', 'current', 'pod',
+];
 
 /** Families that tangle or lose their face when grafted, so they combine in other ways. */
-const LOOSE: Kind[] = [...PORTRAITS.filter((kind) => kind !== 'medusa'), 'coral', 'current', 'attractor'];
+const LOOSE: Kind[] = [...PORTRAITS.filter((kind) => kind !== 'medusa' && kind !== 'pod'), 'attractor'];
 
 /** Ways in which two families can combine. */
 export function crossFor(r: Random, a: Kind, b: Kind, simple = false): Cross {

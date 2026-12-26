@@ -6,8 +6,6 @@
 
 *A journal everyone can see and only some can read.*
 
-<img src="docs/hero.webp" width="880" alt="A pink and gold galaxy made of points scatters under the cursor, gathers again, and turns into a glowing golden sphere.">
-
 ![Astro](https://img.shields.io/badge/Astro-1b1f2a?style=flat-square&logo=astro&logoColor=f5b942)
 ![TypeScript](https://img.shields.io/badge/TypeScript-1b1f2a?style=flat-square&logo=typescript&logoColor=f5b942)
 ![WebGL](https://img.shields.io/badge/WebGL-1b1f2a?style=flat-square&logo=webgl&logoColor=f5b942)

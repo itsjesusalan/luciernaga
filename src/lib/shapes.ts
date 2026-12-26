@@ -53,7 +53,7 @@ export function blueprintFrom(seed: string, heat = 0, avoid: readonly string[] =
   // Recognizable figures lead more often than abstract ones, and stay alone more often too.
   const free = KINDS.filter((k) => !avoid.includes(k));
   const portraits = free.filter((k) => PORTRAITS.includes(k)), others = free.filter((k) => !PORTRAITS.includes(k));
-  const first = choose(r() < 0.65 && portraits.length || !others.length ? portraits : others);
+  const first = choose(r() < 0.8 && portraits.length || !others.length ? portraits : others);
   const portrait = PORTRAITS.includes(first);
   const parents = [first];
   if (r() < (portrait ? 0.4 : simple ? 0.55 : 0.88)) parents.push(mother && mother !== first ? mother : choose(KINDS.filter((k) => k !== first)));
