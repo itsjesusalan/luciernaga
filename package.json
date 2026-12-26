@@ -14,6 +14,7 @@
     "check": "tsx scripts/weave.ts --check",
     "dev:private": "astro dev --config astro.private.mjs",
     "build:private": "astro build --config astro.private.mjs",
+    "zip:private": "npm run build:private && cd local/site && rm -f ../site.zip && zip -qr ../site.zip .",
     "weave:demo": "tsx scripts/weave.ts --demo"
   },
   "dependencies": {
