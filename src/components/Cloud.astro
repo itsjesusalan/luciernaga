@@ -1,10 +1,12 @@
 <div id="sky" aria-hidden="true"></div>
 <canvas id="cloud" aria-hidden="true"></canvas>
 <p id="whisper" role="status">the lights are finding each other…</p>
+<p id="echo" aria-hidden="true"></p>
 <form id="entry">
   <input
     aria-label="Text"
     autocomplete="off"
+    enterkeyhint="go"
     autocapitalize="none"
     autocorrect="off"
     spellcheck="false"
@@ -33,6 +35,16 @@
   #whisper.gone { visibility: hidden; animation: none; }
   @keyframes whisper { 0%, 100% { opacity: .12; } 50% { opacity: .75; } }
   @media (prefers-reduced-motion: reduce) { #whisper { display: none; } }
+  /* On touch screens, what is being typed shows above the keyboard and then fades away. */
+  #echo {
+    position: fixed; left: 50%; top: 0; width: min(88vw, 30rem); margin: 0; text-align: center; pointer-events: none;
+    font: italic 1.25rem/1.35 var(--serif); color: var(--tinta); overflow-wrap: anywhere; white-space: pre-wrap;
+    text-shadow: 0 0 .6rem var(--cielo), 0 0 .2rem var(--cielo);
+    transform: translate(-50%, calc(var(--bottom, 100vh) - 100% - 1.1rem)); opacity: 0; transition: opacity 1.6s;
+  }
+  #echo.on { opacity: .8; transition-duration: .15s; }
+  #echo.thinking { font-size: 0; opacity: .7; }
+  #echo.thinking::after { content: '· · ·'; font-size: 1.6rem; animation: whisper 1.8s ease-in-out infinite; }
   canvas, input { position: fixed; inset: 0; width: 100%; height: 100%; }
   canvas { pointer-events: none; }
   /* Covers the screen so a tap opens the phone keyboard. */

@@ -60,7 +60,7 @@ export function watchHand(wake: () => void): Hand {
   addEventListener('pointerdown', (e) => {
     [hand.x, hand.y, hand.vx, hand.vy] = [e.clientX, e.clientY, 0, 0];
     // Revealed text keeps its own gestures: scrolling and selecting.
-    if (e.button !== 0 || (e.target as Element | null)?.closest?.('#panel')) return;
+    if (e.button !== 0 || (e.target as Element | null)?.closest?.('#panel, button')) return;
     fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     hand.held = true;
     hand.burst = 1;

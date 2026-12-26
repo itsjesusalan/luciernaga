@@ -8,4 +8,4 @@ Nothing here is secret, of course: the phrase was in the README. Real ones are s
 
 > Now go back and touch the light again.
 
-Press *Esc* to let it go, or reload the page on a phone.
+Press *Esc*, or the small cross in the corner, to let it go.

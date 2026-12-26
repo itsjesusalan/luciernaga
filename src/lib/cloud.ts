@@ -1,5 +1,5 @@
 import {
-  COUNT, STRIDE, blueprintFrom, reshape, lettersFrom, makeRandom, type Blueprint, type Field,
+  COUNT, STRIDE, blueprintFrom, lettersFrom, makeRandom, type Blueprint, type Field,
 } from './shapes';
 import { createGrower } from './grower';
 import { createPace } from './pace';
@@ -11,7 +11,8 @@ import { paletteFrom, rampOf, skyOf, type Palette } from './palette';
 const INK: Rgb = [237, 236, 232];
 const BACKGROUND: Rgb = [14, 18, 23];
 const PALETTE = 12;
-const MUTATE = 16_000; // ms at rest before the figure drifts into another
+const MUTATE = 40_000; // ms at rest before the figure drifts into another
+const WELCOME = 2400; // ms that the fireflies float before the first figure
 const NONE = new Uint16Array(0);
 const RECENT = 6; // families that may not lead again yet
 
@@ -22,8 +23,12 @@ export interface Cloud {
   write(title: string): void;
   /** Changes the cloud presence from 0 to 1. */
   fade(value: number): void;
-  /** Live response while typing: figure, colors, size, and intricacy follow the input. */
+  /** Live response while typing: colors, size, and movement follow the input. */
   type(value: string, strokes?: number, corrections?: number): void;
+  /** A shiver that answers at once, while a phrase is being checked. */
+  stir(): void;
+  /** Turns the figure into another one. */
+  next(value: string): void;
   /** Restores the initial shape and theme colors, even mid-title. */
   reset(): void;
 }
@@ -117,6 +122,7 @@ export function createCloud(canvas: HTMLCanvasElement, source: unknown, onGather
   let energy = 0, heat = baseHeat, targetHeat = baseHeat;
   let scatter = 0, lastCorrections = 0;
   let width = 0, height = 0, scale = 1, dpr = 1;
+  let targetScale = 1, middle = 0, targetMiddle = 0;
   let yaw = 0, pitch = 0.25, phase = 0;
   let presence = 1, targetPresence = 1;
   let pointer = [0, 0];
@@ -130,16 +136,37 @@ export function createCloud(canvas: HTMLCanvasElement, source: unknown, onGather
   };
   const hand = watchHand(queue);
   const painter = painterFor(canvas, queue);
-  const grow = createGrower((next) => {
+  /** Quiet changes let the old threads fade, then move slowly; typing answers right away. */
+  let calm = 1, weave = 0, quiet = false;
+  let arriving: Field | null = null;
+  const settleInto = (next: Field) => {
     field = next;
+    arriving = null;
+    weave = 0;
+    calm = quiet ? 0.08 : 0.4;
     if (!title) target = next.points;
+  };
+  const deliver = createGrower((next) => {
+    if (quiet && field && !title) arriving = next;
+    else settleInto(next);
     queue();
   });
-  /** On a first visit the points float like fireflies until the device has been measured. */
+  const grow = (recipe: Blueprint, amount: number, softly = false) => {
+    quiet = softly;
+    arriving = null;
+    deliver(recipe, amount);
+  };
+  /** Every visit opens with loose fireflies; on the first one the device is measured meanwhile. */
   let floating = false;
   let blink = 0;
+  const opened = performance.now();
   const gather = () => {
     if (!floating) return;
+    const left = WELCOME - (performance.now() - opened);
+    if (left > 0) {
+      setTimeout(gather, left);
+      return;
+    }
     floating = false;
     onGather?.();
     grow(blueprint, pace.points);
@@ -147,7 +174,7 @@ export function createCloud(canvas: HTMLCanvasElement, source: unknown, onGather
   const pace = createPace(() => {
     measure();
     if (floating) target = dust.subarray(0, pace.points * STRIDE);
-    else grow(blueprint, pace.points);
+    else grow(blueprint, pace.points, true);
   }, gather);
   const paintSky = () => {
     const { glow, edge } = skyOf(palette, dark);
@@ -197,14 +224,23 @@ export function createCloud(canvas: HTMLCanvasElement, source: unknown, onGather
   };
   const layout = () => {
     const font = getComputedStyle(document.documentElement).getPropertyValue('--serif');
-    target = lettersFrom(title, Math.min(width * 0.86, 1100), height * 0.6, scale, font, pace.points);
+    target = lettersFrom(title, Math.min(width * 0.86, 1100), height * 0.6 * (targetScale / Math.min(width * 0.45, height * 0.39) < 0.9 ? 0.6 : 1), targetScale, font, pace.points);
+  };
+  /** Fits the figure in the part of the screen that the keyboard leaves free. */
+  const frameUp = () => {
+    const view = window.visualViewport;
+    const keyboard = !!view && view.scale < 1.05 && height - view.height > 120;
+    const free = keyboard ? view.height - 64 : height; // room for the typed line
+    // Upright phones let the figure use almost the whole width.
+    targetScale = Math.min(width * (width < height ? 0.45 : 0.4), free * 0.39);
+    targetMiddle = (keyboard ? view.offsetTop : 0) + free / 2;
   };
   const measure = () => {
     dpr = pace.dpr;
     width = innerWidth;
     height = innerHeight;
-    // Upright phones let the figure use almost the whole width.
-    scale = Math.min(width * (width < height ? 0.45 : 0.4), height * 0.39);
+    frameUp();
+    if (!placed) [scale, middle] = [targetScale, targetMiddle];
     painter.resize(width, height, dpr);
     placed = false;
     if (title) layout();
@@ -214,7 +250,7 @@ export function createCloud(canvas: HTMLCanvasElement, source: unknown, onGather
   /** Until someone types, the figure keeps evolving; one found by typing is theirs to keep. */
   const drift = () => {
     baseBlueprint = blueprint = renew('drift' + ++generation, baseHeat, blueprint);
-    grow(blueprint, pace.points);
+    grow(blueprint, pace.points, true);
     basePalette = palette;
     resetMood();
   };
@@ -236,6 +272,11 @@ export function createCloud(canvas: HTMLCanvasElement, source: unknown, onGather
     lastTime = time;
     const ease = (v: number) => (still ? 1 : 1 - Math.pow(1 - v, step));
 
+    if (arriving && weave < 0.05) settleInto(arriving);
+    weave += ((arriving ? 0 : 1) - weave) * ease(quiet ? (arriving ? 0.06 : 0.014) : 0.09);
+    calm += (1 - calm) * ease(0.012);
+    scale += (targetScale - scale) * ease(0.1);
+    middle += (targetMiddle - middle) * ease(0.1);
     spread += (targetSpread - spread) * ease(0.08);
     dotScale += (targetDot - dotScale) * ease(0.08);
     spin += (targetSpin - spin) * ease(0.08);
@@ -243,7 +284,7 @@ export function createCloud(canvas: HTMLCanvasElement, source: unknown, onGather
     heat += (targetHeat - heat) * ease(0.08);
     scatter += (0 - scatter) * ease(0.05);
     for (let k = 0; k < paletteNow.length; k++) {
-      for (let c = 0; c < 3; c++) paletteNow[k][c] += (paletteTarget[k][c] - paletteNow[k][c]) * ease(0.08);
+      for (let c = 0; c < 3; c++) paletteNow[k][c] += (paletteTarget[k][c] - paletteNow[k][c]) * ease(quiet ? 0.015 : 0.06);
     }
 
     // When writing, face the cloud forward so the text is readable.
@@ -286,7 +327,7 @@ export function createCloud(canvas: HTMLCanvasElement, source: unknown, onGather
     const thump = still || isText || !motion.beat ? 0
       : motion.beat * (Math.exp(-(((pulse - 0.12) / 0.055) ** 2)) + 0.6 * Math.exp(-(((pulse - 0.36) / 0.065) ** 2)));
     const grownBy = size * burst * (1 + thump), trails = placed && !still, beat = time * 0.0013, round = Math.PI * 2;
-    const middleX = width / 2, middleY = height / 2;
+    const middleX = width / 2, middleY = middle;
     for (let i = 0; i < count; i++) {
       const c = i * 3, t = i * STRIDE;
       let px = current[c], py = current[c + 1], pz = current[c + 2];
@@ -304,7 +345,7 @@ export function createCloud(canvas: HTMLCanvasElement, source: unknown, onGather
         dy *= swell;
       }
       // Close to 1 - (1 - pull) ^ step, without a power for every point.
-      const pull = Math.min(1, speed[i] + energy * 0.14);
+      const pull = Math.min(1, speed[i] * calm + energy * 0.05);
       const free = 1 - loose[i];
       const v = still ? 1 : Math.min(1, pull * step * (1 - pull * (step - 1) * 0.5)) * free * free * free;
       px += (dx - px) * v;
@@ -376,14 +417,14 @@ export function createCloud(canvas: HTMLCanvasElement, source: unknown, onGather
     const links = scene.links = isText || !field || field.points !== target ? NONE : field.links;
     // Threads carry the figure when points are few: they grow stronger and may reach farther.
     const sparse = Math.sqrt(COUNT / count);
-    const thread = presence * Math.min(0.95, (0.42 + energy * 0.08 + heat * 0.05) * sparse);
+    const thread = presence * weave * Math.min(0.95, (0.42 + energy * 0.08 + heat * 0.05) * sparse);
     const longest = scale * 0.22 * sparse;
     for (let i = 0; i < links.length; i += 2) {
       // Threads thin out as their ends scatter or stretch, instead of snapping.
       const a = links[i], b = links[i + 1];
       const lx = atX[a] - atX[b], ly = atY[a] - atY[b];
-      const calm = Math.max(0, 1 - (loose[a] + loose[b]) * 1.4) * Math.max(0, 1 - Math.sqrt(lx * lx + ly * ly) / longest);
-      scene.linkAlpha[i >> 1] = thread * calm * calm;
+      const firm = Math.max(0, 1 - (loose[a] + loose[b]) * 1.4) * Math.max(0, 1 - Math.sqrt(lx * lx + ly * ly) / longest);
+      scene.linkAlpha[i >> 1] = thread * firm * firm;
     }
     scene.palette = paletteNow;
     // Behind the revealed text the glow turns off to keep it readable.
@@ -394,6 +435,11 @@ export function createCloud(canvas: HTMLCanvasElement, source: unknown, onGather
   }
 
   addEventListener('resize', measure);
+  window.visualViewport?.addEventListener('resize', () => {
+    frameUp();
+    if (title) layout();
+    queue();
+  });
   addEventListener('pointermove', (e) => {
     if (e.pointerType === 'mouse') pointer = [(e.clientX / width) * 2 - 1, (e.clientY / height) * 2 - 1];
   });
@@ -401,9 +447,10 @@ export function createCloud(canvas: HTMLCanvasElement, source: unknown, onGather
   matchMedia('(prefers-color-scheme: light)').addEventListener('change', readColors);
   readColors();
   measure();
-  floating = pace.tuning && !reducedMotion.matches;
+  floating = !reducedMotion.matches;
   if (floating) {
     target = dust.subarray(0, pace.points * STRIDE);
+    if (!pace.tuning) gather();
     setTimeout(gather, 5000); // never keeps anyone waiting longer than this
   } else {
     onGather?.();
@@ -449,19 +496,27 @@ export function createCloud(canvas: HTMLCanvasElement, source: unknown, onGather
       const erasing = corrections > lastCorrections;
       if (erasing) scatter = Math.min(0.7, scatter + 0.3 + targetHeat * 0.25);
       lastCorrections = corrections;
-      // Without new text the figure stays exactly as it was left.
       if (!value) return;
       if (floating) {
         floating = false;
         onGather?.();
+        grow(blueprint, pace.points);
       }
+      // Keys only tint and ripple the figure; it stays until someone asks for another.
       typed = value;
       targetHeat = Math.max(baseHeat, levelOf(value, strokes, corrections));
-      // Keys reshape the figure; a new word, or a few more keys, bring another one. Only typing changes it.
-      const another = !erasing && (strokes % 6 === 1 || /\s\S$/.test(value));
-      blueprint = another
-        ? renew(value, targetHeat, blueprint)
-        : reshape(blueprint, root + '|' + value, targetHeat);
+      applyMood(value, targetHeat);
+      queue();
+    },
+    stir() {
+      energy = 1;
+      scatter = Math.max(scatter, 0.35);
+      queue();
+    },
+    next(value) {
+      if (title || floating) return;
+      typed = value || typed || ' ';
+      blueprint = renew(`${value}|${++generation}`, targetHeat, blueprint);
       grow(blueprint, pace.points);
       applyMood(value, targetHeat);
       queue();

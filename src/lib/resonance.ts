@@ -13,19 +13,26 @@ function headingOf(text: string): string {
   return clean.length > 48 ? clean.slice(0, 48).replace(/\s+\S*$/, '') + '…' : clean;
 }
 
+/** Tries one phrase on one stratum. */
+async function open(layer: Stratum, key: string, signal?: AbortSignal): Promise<Signal | null> {
+  const aligned = await shift(layer.grain, key, layer.phase, -1, signal);
+  const content = markerOf(aligned);
+  if (content === null) return null;
+  const text = unfold(content);
+  return { id: layer.id, title: headingOf(text), html: compose(text), grain: aligned };
+}
+
 /** Looks for a resonant response to the visitor's input among the dormant strata. */
-export async function detect(input: string, opened: Set<string>): Promise<Signal | null> {
+export async function detect(input: string, opened: Set<string>, signal?: AbortSignal): Promise<Signal | null> {
   if (!input) return null;
   const keys = [...new Set([normalize(input), plain(input)])].filter(Boolean);
-  for (const layer of strata) {
-    if (opened.has(layer.id)) continue;
-    for (const key of keys) {
-      const aligned = await shift(layer.grain, key, layer.phase, -1);
-      const content = markerOf(aligned);
-      if (content === null) continue;
-      const text = unfold(content);
-      return { id: layer.id, title: headingOf(text), html: compose(text), grain: aligned };
-    }
+  const tries = strata.filter((layer) => !opened.has(layer.id)).flatMap((layer) => keys.map((key) => ({ layer, key })));
+  // A few at a time: quicker than one by one, without crowding a phone.
+  for (let i = 0; i < tries.length; i += 3) {
+    const found = await Promise.all(tries.slice(i, i + 3).map(({ layer, key }) => open(layer, key, signal)));
+    signal?.throwIfAborted();
+    const match = found.find(Boolean);
+    if (match) return match;
   }
   return null;
 }

@@ -22,7 +22,7 @@ export function normalize(value: string): string {
 const ROUNDS = 600000;
 
 /** Fallback for pages opened over plain http (such as a phone on the local network), where browsers hide crypto.subtle. */
-async function portableStream(key: Uint8Array, salt: Uint8Array, length: number): Promise<Uint8Array> {
+export async function portableStream(key: Uint8Array, salt: Uint8Array, length: number): Promise<Uint8Array> {
   const [{ pbkdf2Async }, { sha256 }, { ctr }] = await Promise.all([
     import('@noble/hashes/pbkdf2.js'), import('@noble/hashes/sha2.js'), import('@noble/ciphers/aes.js'),
   ]);
@@ -31,10 +31,16 @@ async function portableStream(key: Uint8Array, salt: Uint8Array, length: number)
 }
 
 /** Pseudo-random bytes that only the matching key reproduces. */
-export async function keystream(key: string, phaseHex: string, length: number, portable = !crypto.subtle): Promise<Uint8Array> {
+export async function keystream(
+  key: string, phaseHex: string, length: number, portable = !crypto.subtle, signal?: AbortSignal,
+): Promise<Uint8Array> {
   const bytes = new TextEncoder().encode(normalize(key));
   const salt = Uint8Array.from(phaseHex.match(/../g) ?? [], (h) => parseInt(h, 16));
-  if (portable) return portableStream(bytes, salt, length);
+  if (portable) {
+    return typeof Worker === 'undefined'
+      ? portableStream(bytes, salt, length)
+      : (await import('./derive')).deriveAway(bytes, salt, length, signal);
+  }
   const base = await crypto.subtle.importKey('raw', bytes, 'PBKDF2', false, ['deriveKey']);
   const derived = await crypto.subtle.deriveKey(
     { name: 'PBKDF2', hash: 'SHA-256', salt, iterations: ROUNDS },
@@ -44,12 +50,14 @@ export async function keystream(key: string, phaseHex: string, length: number, p
 }
 
 /** Shifts each symbol within the alphabet; only the matching key aligns the marker. */
-export async function shift(text: string, key: string, phaseHex: string, sign: 1 | -1): Promise<string> {
+export async function shift(
+  text: string, key: string, phaseHex: string, sign: 1 | -1, signal?: AbortSignal,
+): Promise<string> {
   const letters = [...ABC];
   const n = letters.length;
   const pos = new Map(letters.map((l, i) => [l, i]));
   const input = [...text];
-  const bytes = await keystream(key, phaseHex, input.length * 4);
+  const bytes = await keystream(key, phaseHex, input.length * 4, undefined, signal);
   const stream = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   return input.map((char, i) => {
     const delta = stream.getUint32(i * 4) % n;

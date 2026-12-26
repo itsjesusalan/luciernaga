@@ -62,11 +62,6 @@ export function blueprintFrom(seed: string, heat = 0, avoid: readonly string[] =
   return { parents, crosses, seed, heat: clamp01(heat) };
 }
 
-/** Keeps the lineage while the new seed reshapes its proportions. */
-export function reshape(base: Blueprint, seed: string, heat: number): Blueprint {
-  return { parents: base.parents, crosses: base.crosses, seed, heat: clamp01(heat) };
-}
-
 /** Centers a figure and scales it to the unit sphere, ignoring the farthest stray points. */
 function fit(points: Point[]) {
   const every = points.filter((_, i) => i % 8 === 0);

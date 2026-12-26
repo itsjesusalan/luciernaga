@@ -25,7 +25,7 @@ The live demo hides a message. Open it (the link is in this repository's sidebar
 catch a light in the dark
 ```
 
-Wait a moment and watch the points. Press <kbd>Esc</kbd> to go back, or reload the page on a phone.
+Press <kbd>Enter</kbd>, or wait a moment, and watch the points. Press <kbd>Esc</kbd>, or the small × in the corner, to go back.
 
 ## Play with it
 
@@ -35,8 +35,9 @@ Wait a moment and watch the points. Press <kbd>Esc</kbd> to go back, or reload t
 | **Click or tap** | A small burst |
 | **Drag** | Turns the figure |
 | **Twist** with two fingers | Rolls it |
-| **Type** anything | Every key reshapes it, and new words bring new figures. Stop, and it stays |
-| **Do nothing** | It keeps evolving on its own until you type |
+| **Type** anything | Every key tints it and sends a ripple through it |
+| Press **Enter** | It turns into another figure |
+| **Do nothing** | It slowly evolves on its own until you type |
 
 <div align="center">
 <img src="docs/gallery.webp" width="880" alt="Six figures made of points: an anatomical heart, a duck on the water, a tyrannosaur, a butterfly, an eye, and a jellyfish.">
