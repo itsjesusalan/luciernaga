@@ -2,8 +2,7 @@ import texture from '@texture';
 import { createCloud } from '../lib/cloud';
 import { composition, detect, total } from '../lib/resonance';
 
-const DELAY = 700; // ms of inactivity before listening
-const FORGET = 20_000; // ms of inactivity before clearing the input
+const FORGET = 60_000; // ms of inactivity before clearing the input
 const READING = 3800; // ms the points hold the title
 
 const leave = document.querySelector<HTMLButtonElement>('#leave')!;
@@ -17,7 +16,6 @@ if (navigator.language.startsWith('es')) whisper.textContent = 'las luces se est
 const cloud = createCloud(document.querySelector<HTMLCanvasElement>('#cloud')!, texture, () => whisper.classList.add('gone'));
 
 let turn = 0;
-let wait = 0;
 let forget = 0;
 let reveal = 0;
 let strokes = 0;
@@ -54,7 +52,6 @@ let check: { value: string; answer: Promise<boolean | null>; control: AbortContr
 
 /** Checks the input: true if an entry opened, false if none did, null if the visitor went on typing. */
 function listen(): Promise<boolean | null> {
-  clearTimeout(wait);
   const value = input.value;
   if (check?.value === value) return check.answer;
   check?.control.abort();
@@ -113,7 +110,6 @@ async function attempt(value: string, stop: AbortSignal): Promise<boolean | null
 function goHome() {
   check?.control.abort();
   check = null;
-  clearTimeout(wait);
   clearTimeout(forget);
   clearTimeout(reveal);
   turn++;
@@ -153,9 +149,7 @@ input.addEventListener('input', () => {
   check = null;
   show();
   cloud.type(input.value, strokes, corrections);
-  clearTimeout(wait);
   clearTimeout(forget);
-  wait = window.setTimeout(listen, DELAY);
   forget = window.setTimeout(calm, FORGET);
 });
 
@@ -165,20 +159,18 @@ form.addEventListener('pointerdown', (event) => {
   form.addEventListener('mousedown', (e) => { e.preventDefault(); input.focus(); }, { once: true });
 });
 
-// Enter checks the phrase right away; if nothing opens, it brings another figure.
+// The phrase is only checked with Enter; typing is just for playing with the figures.
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
-  const value = input.value;
   cloud.stir();
   const answer = listen();
   calm();
   // Slow devices may need some seconds; three soft dots say that the phrase was heard.
   const thinking = window.setTimeout(() => echo.classList.add('thinking'), 500);
-  const result = await answer.finally(() => {
+  await answer.finally(() => {
     clearTimeout(thinking);
     echo.classList.remove('thinking');
   });
-  if (result === false) cloud.next(value);
 });
 
 leave.addEventListener('click', goHome);

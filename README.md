@@ -25,7 +25,7 @@ The live demo hides a message. Open it (the link is in this repository's sidebar
 catch a light in the dark
 ```
 
-Press <kbd>Enter</kbd>, or wait a moment, and watch the points. Press <kbd>Esc</kbd>, or the small × in the corner, to go back.
+Press <kbd>Enter</kbd> and watch the points. Press <kbd>Esc</kbd>, or the small × in the corner, to go back.
 
 ## Play with it
 
@@ -35,8 +35,8 @@ Press <kbd>Enter</kbd>, or wait a moment, and watch the points. Press <kbd>Esc</
 | **Click or tap** | A small burst |
 | **Drag** | Turns the figure |
 | **Twist** with two fingers | Rolls it |
-| **Type** anything | Every key tints it and sends a ripple through it |
-| Press **Enter** | It turns into another figure |
+| **Type** anything | Every key reshapes it, and new words bring new figures. Stop, and it stays |
+| Press **Enter** | It listens: the right phrase opens an entry |
 | **Do nothing** | It slowly evolves on its own until you type |
 
 <div align="center">

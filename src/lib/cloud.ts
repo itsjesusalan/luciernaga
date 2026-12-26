@@ -1,5 +1,5 @@
 import {
-  COUNT, STRIDE, blueprintFrom, lettersFrom, makeRandom, type Blueprint, type Field,
+  COUNT, STRIDE, blueprintFrom, reshape, lettersFrom, makeRandom, type Blueprint, type Field,
 } from './shapes';
 import { createGrower } from './grower';
 import { createPace } from './pace';
@@ -23,12 +23,10 @@ export interface Cloud {
   write(title: string): void;
   /** Changes the cloud presence from 0 to 1. */
   fade(value: number): void;
-  /** Live response while typing: colors, size, and movement follow the input. */
+  /** Live response while typing: figure, colors, size, and movement follow the input. */
   type(value: string, strokes?: number, corrections?: number): void;
   /** A shiver that answers at once, while a phrase is being checked. */
   stir(): void;
-  /** Turns the figure into another one. */
-  next(value: string): void;
   /** Restores the initial shape and theme colors, even mid-title. */
   reset(): void;
 }
@@ -496,29 +494,26 @@ export function createCloud(canvas: HTMLCanvasElement, source: unknown, onGather
       const erasing = corrections > lastCorrections;
       if (erasing) scatter = Math.min(0.7, scatter + 0.3 + targetHeat * 0.25);
       lastCorrections = corrections;
+      // Without new text the figure stays exactly as it was left.
       if (!value) return;
+      typed = value;
+      targetHeat = Math.max(baseHeat, levelOf(value, strokes, corrections));
       if (floating) {
         floating = false;
         onGather?.();
-        grow(blueprint, pace.points);
       }
-      // Keys only tint and ripple the figure; it stays until someone asks for another.
-      typed = value;
-      targetHeat = Math.max(baseHeat, levelOf(value, strokes, corrections));
+      // Keys reshape the figure; a new word, or a few more keys, bring another one. Only typing changes it.
+      const another = !erasing && (strokes % 6 === 1 || /\s\S$/.test(value));
+      blueprint = another
+        ? renew(value, targetHeat, blueprint)
+        : reshape(blueprint, root + '|' + value, targetHeat);
+      grow(blueprint, pace.points);
       applyMood(value, targetHeat);
       queue();
     },
     stir() {
       energy = 1;
       scatter = Math.max(scatter, 0.35);
-      queue();
-    },
-    next(value) {
-      if (title || floating) return;
-      typed = value || typed || ' ';
-      blueprint = renew(`${value}|${++generation}`, targetHeat, blueprint);
-      grow(blueprint, pace.points);
-      applyMood(value, targetHeat);
       queue();
     },
   };
